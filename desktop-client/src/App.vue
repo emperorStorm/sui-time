@@ -59,8 +59,8 @@
         <section v-if="currentView === 'all'" class="page all-page">
           <div class="toolbar">
             <label class="search-box"><Search :size="18" /><input v-model="search" placeholder="搜索事项或备注" /></label>
-            <label class="date-filter">从<input v-model="rangeStart" type="date" /></label>
-            <label class="date-filter">至<input v-model="rangeEnd" type="date" /></label>
+            <span class="date-filter">从<DatePickerField v-model="rangeStart" aria-label="开始日期" clearable /></span>
+            <span class="date-filter">至<DatePickerField v-model="rangeEnd" aria-label="结束日期" clearable /></span>
             <button class="icon-button bordered" title="清除筛选" @click="clearFilters"><RotateCcw :size="17" /></button>
           </div>
           <div class="board-scroll">
@@ -189,7 +189,7 @@
     </Transition>
 
     <Transition name="modal" :duration="{ enter: 260, leave: 180 }">
-      <div v-if="repeatOpen" class="modal-backdrop nested-backdrop" @mousedown.self="repeatOpen = false"><section class="repeat-sheet"><header><button class="quiet-button" @click="repeatOpen = false">取消</button><h2>选择重复</h2><span></span></header><div class="repeat-list"><button v-for="option in repeatOptions" :key="option.value" :class="{ selected: repeatDraft.kind === option.value }" @click="chooseRepeat(option.value)"><div><strong>{{ option.label }}</strong><small>{{ option.hint }}</small></div><Check v-if="repeatDraft.kind === option.value" :size="18" /></button></div><div v-if="repeatDraft.kind !== 'none'" class="repeat-config"><label v-if="needsInterval">每隔<input v-model.number="repeatDraft.interval" min="1" max="365" type="number" />天</label><label>结束<select v-model="repeatDraft.endMode"><option value="never">永不结束</option><option value="date">指定日期</option><option value="count">固定次数</option></select></label><label v-if="repeatDraft.endMode === 'date'">结束日期<input v-model="repeatDraft.endDate" type="date" /></label><label v-if="repeatDraft.endMode === 'count'">次数<input v-model.number="repeatDraft.count" min="1" max="999" type="number" /></label></div><footer><span></span><button class="primary-button" @click="applyRepeat">保存规则</button></footer></section></div>
+      <div v-if="repeatOpen" class="modal-backdrop nested-backdrop" @mousedown.self="repeatOpen = false"><section class="repeat-sheet"><header><button class="quiet-button" @click="repeatOpen = false">取消</button><h2>选择重复</h2><span></span></header><div class="repeat-list"><button v-for="option in repeatOptions" :key="option.value" :class="{ selected: repeatDraft.kind === option.value }" @click="chooseRepeat(option.value)"><div><strong>{{ option.label }}</strong><small>{{ option.hint }}</small></div><Check v-if="repeatDraft.kind === option.value" :size="18" /></button></div><div v-if="repeatDraft.kind !== 'none'" class="repeat-config"><label v-if="needsInterval">每隔<input v-model.number="repeatDraft.interval" min="1" max="365" type="number" />天</label><label>结束<select v-model="repeatDraft.endMode"><option value="never">永不结束</option><option value="date">指定日期</option><option value="count">固定次数</option></select></label><label v-if="repeatDraft.endMode === 'date'">结束日期<DatePickerField v-model="repeatDraft.endDate" block clearable aria-label="重复结束日期" /></label><label v-if="repeatDraft.endMode === 'count'">次数<input v-model.number="repeatDraft.count" min="1" max="999" type="number" /></label></div><footer><span></span><button class="primary-button" @click="applyRepeat">保存规则</button></footer></section></div>
     </Transition>
 
     <Transition name="modal">
@@ -218,6 +218,7 @@ import { completeTaskWithChildren, createAccount, currentVersion, exportEncrypte
 import type { UpdateCheckResult } from './api/native'
 import AppNotificationCenter from './components/AppNotificationCenter.vue'
 import TaskDateTimePicker, { type TaskTimeSelection } from './components/TaskDateTimePicker.vue'
+import DatePickerField from './components/DatePickerField.vue'
 import { createTaskReminderScheduler, getReminderPermission, openReminderNotificationSettings, requestReminderPermission, sendReminderTestNotification, type ReminderPermission, type ReminderPermissionResult } from './composables/use-task-reminders'
 import type { BootState, Category, HolidayDay, Priority, RepeatRule, ScheduleKind, ShowCompletedByView, Task, TaskInput, TaskView, UserSession } from './types'
 import { resolveCalendarMeta } from './utils/calendar-meta'
