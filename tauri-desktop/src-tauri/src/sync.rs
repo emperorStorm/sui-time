@@ -572,18 +572,29 @@ async fn cancel_initialization(app: &tauri::AppHandle) -> Result<SyncStatus, Htt
 #[tauri::command]
 pub async fn sync_unbind(app: tauri::AppHandle) -> Result<SyncStatus, String> {
     let _guard = LOCK.lock().await;
-    let conn = db::open_app_db(&app)?;
-    let owner = owner(&conn)?;
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    if self::owner(&tx)? != owner {
-        return Err("本地账号已切换，请重新操作".into());
+    let token = {
+        let conn = db::open_app_db(&app)?;
+        let owner = owner(&conn)?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        if self::owner(&tx)? != owner {
+            return Err("本地账号已切换，请重新操作".into());
+        }
+        let account = sync_repo::read_account(&tx, &owner)?;
+        if account
+            .as_ref()
+            .is_some_and(|account| account.initialization.is_some())
+        {
+            return Err("首次上传尚未完成，请先继续或取消初始化".into());
+        }
+        let token = account.map(|account| account.token).unwrap_or_default();
+        sync_repo::clear_account(&tx, &owner)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        token
+    };
+    if !token.is_empty() {
+        let _ =
+            sync_http::request::<Value>(Route::Auth, Method::POST, "/logout", &token, None).await;
     }
-    if sync_repo::read_account(&tx, &owner)?.is_some_and(|account| account.initialization.is_some())
-    {
-        return Err("首次上传尚未完成，请先继续或取消初始化".into());
-    }
-    sync_repo::clear_account(&tx, &owner)?;
-    tx.commit().map_err(|e| e.to_string())?;
     if let Ok(mut error) = LAST_ERROR.lock() {
         *error = None;
     }
