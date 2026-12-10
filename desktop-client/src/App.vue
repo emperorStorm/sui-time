@@ -159,7 +159,7 @@
         <Transition name="popover"><div v-if="categoryMenuOpen" class="task-category-menu" role="menu" aria-label="选择分类"><button v-for="category in orderedCategories" :key="category.id" type="button" :class="{ selected: taskDraft.categoryId === category.id }" role="menuitemradio" :aria-checked="taskDraft.categoryId === category.id" @click="selectTaskCategory(category.id)"><span :style="{ color: category.color, backgroundColor: `${category.color}22` }"><component :is="categoryIconComponent(category.icon)" :size="18" /></span><strong>{{ category.name }}</strong><Check v-if="taskDraft.categoryId === category.id" :size="15" /></button></div></Transition>
         <div ref="taskModalBody" class="task-modal-body" @dragover="scrollChildDrag($event)" @dragleave="leaveChildDragBody($event)">
           <section class="task-meta-list" aria-label="事项属性"><button type="button" class="task-meta-row" @click="timeOpen = true"><AlarmClock :size="20" /><span><small>日期与时间</small><strong>{{ timeSummary }}</strong></span><ChevronRight :size="18" /></button><button type="button" class="task-meta-row" :disabled="!canSetReminder" @click="openReminderSheet"><BellRing :size="20" /><span><small>提醒</small><strong>{{ reminderSummary }}</strong></span><ChevronRight :size="18" /></button><button type="button" class="task-meta-row" @click="repeatOpen = true"><CircleDot :size="20" /><span><small>重复</small><strong>{{ repeatSummary }}</strong></span><ChevronRight :size="18" /></button></section>
-          <section class="subtask-section" :style="{ '--subtask-color': selectedTaskCategory?.color || '#2F80ED' }"><div class="section-label">子事项</div><div class="subtask-list"><div v-for="subtask in childDrafts" :key="subtask.id" :class="['subtask-row', { 'is-dragging': draggedChildId === subtask.id, 'is-drag-over': dragOverChildId === subtask.id && !childDropAfter, 'is-drag-over-after': dragOverChildId === subtask.id && childDropAfter }]" :data-child-id="subtask.id" draggable="true" @dragstart="startChildDrag(subtask.id, $event)" @dragover.prevent="dragOverChild(subtask.id, $event)" @drop.prevent="dropChild(subtask.id)" @dragend="endChildDrag"><button type="button" class="subtask-drag-handle" title="拖动调整顺序" aria-label="拖动调整顺序" draggable="false" @pointerdown.stop.prevent="startChildPointerDrag(subtask.id, $event)" @mousedown.stop><GripVertical :size="17" /></button><button type="button" :class="['task-check', { done: subtask.status === 'done' }]" :disabled="savingTask || updatingTaskStatus" :aria-label="subtask.status === 'done' ? '标记子事项为待完成' : '标记子事项为已完成'" :aria-pressed="subtask.status === 'done'" @click="toggleChildDraftStatus(subtask)"><Check v-if="subtask.status === 'done'" :size="13" /></button><input :data-subtask-id="subtask.id" v-model.trim="subtask.title" maxlength="120" placeholder="子事项" @input="syncTaskDraftStatusWithChildren" @blur="flushTaskDraftSave" @keydown.enter.prevent="addChildDraft(subtask.id)" /><button type="button" class="subtask-remove" title="删除子事项" @click="removeChildDraft(subtask.id)"><CircleMinus :size="17" /></button></div></div><button type="button" class="add-subtask" @click="addChildDraft()"><Plus :size="20" />添加子事项</button></section>
+          <section class="subtask-section" :style="{ '--subtask-color': selectedTaskCategory?.color || '#2F80ED' }"><div class="section-label">子事项</div><p v-if="editingRepeatRule" class="subtask-hint">子事项完成状态按每次出现记录，请在周或月视图中勾选。</p><p v-else-if="editingOccurrence" class="subtask-hint">子事项名称和增删属于整个重复系列，勾选只影响本次出现。</p><div class="subtask-list"><div v-for="subtask in childDrafts" :key="subtask.id" :class="['subtask-row', { 'is-dragging': draggedChildId === subtask.id, 'is-drag-over': dragOverChildId === subtask.id && !childDropAfter, 'is-drag-over-after': dragOverChildId === subtask.id && childDropAfter }]" :data-child-id="subtask.id" draggable="true" @dragstart="startChildDrag(subtask.id, $event)" @dragover.prevent="dragOverChild(subtask.id, $event)" @drop.prevent="dropChild(subtask.id)" @dragend="endChildDrag"><button type="button" class="subtask-drag-handle" title="拖动调整顺序" aria-label="拖动调整顺序" draggable="false" @pointerdown.stop.prevent="startChildPointerDrag(subtask.id, $event)" @mousedown.stop><GripVertical :size="17" /></button><button v-if="!editingRepeatRule" type="button" :class="['task-check', { done: subtask.status === 'done' }]" :disabled="savingTask || updatingTaskStatus" :aria-label="subtask.status === 'done' ? '标记子事项为待完成' : '标记子事项为已完成'" :aria-pressed="subtask.status === 'done'" @click="toggleChildDraftStatus(subtask)"><Check v-if="subtask.status === 'done'" :size="13" /></button><input :data-subtask-id="subtask.id" v-model.trim="subtask.title" maxlength="120" placeholder="子事项" @input="syncTaskDraftStatusWithChildren" @blur="flushTaskDraftSave" @keydown.enter.prevent="addChildDraft(subtask.id)" /><button type="button" class="subtask-remove" title="删除子事项" @click="removeChildDraft(subtask.id)"><CircleMinus :size="17" /></button></div></div><button type="button" class="add-subtask" @click="addChildDraft()"><Plus :size="20" />添加子事项</button></section>
           <label class="notes-editor"><span class="section-label">备注</span><textarea ref="notesTextarea" v-model.trim="taskDraft.notes" rows="4" maxlength="1000" placeholder="补充一点上下文，给未来的自己。" @input="resizeNotesEditor({ keepCaretVisible: true })" @blur="flushTaskDraftSave"></textarea></label>
         </div>
         <footer><div class="task-footer-start"><button v-if="taskDraft.id" class="quiet-button danger-text" type="button" @click="deleteTaskFromModal">删除</button><button v-if="taskDraft.id && !editingRepeatRule && taskDraftStatus !== 'failed'" class="quiet-button failure-action" type="button" :disabled="savingTask || updatingTaskStatus" @click="markTaskFailed"><strong>{{ updatingTaskStatus ? '正在标记' : '失败' }}</strong></button></div><span v-if="taskSaveError || savingTask" class="task-save-state" :class="{ error: taskSaveError }">{{ taskSaveError || '正在保存…' }}</span><button v-if="taskSaveError" class="quiet-button" type="button" @click="retryTaskAutoSave">重试</button></footer>
@@ -170,7 +170,7 @@
     <Transition name="modal" :duration="{ enter: 260, leave: 180 }">
       <div v-if="completeChildrenConfirmOpen" class="modal-backdrop nested-backdrop completion-confirm-backdrop" @mousedown.self="cancelTaskCompletion">
         <section class="modal-panel completion-confirm" role="alertdialog" aria-modal="true" aria-labelledby="completion-confirm-title" aria-describedby="completion-confirm-description">
-          <div class="completion-confirm-heading"><span class="completion-confirm-icon"><Check :size="20" /></span><div><h2 id="completion-confirm-title">完成全部子事项？</h2><p id="completion-confirm-description">该事项包含 {{ childCountForCompletion }} 个子事项。确认后将与父事项一起全部完成。</p></div></div>
+          <div class="completion-confirm-heading"><span class="completion-confirm-icon"><Check :size="20" /></span><div><h2 id="completion-confirm-title">{{ editingOccurrence ? '完成本次全部子事项？' : '完成全部子事项？' }}</h2><p id="completion-confirm-description">{{ editingOccurrence ? `本次出现包含 ${childCountForCompletion} 个子事项。确认后将与本次事项一起全部完成。` : `该事项包含 ${childCountForCompletion} 个子事项。确认后将与父事项一起全部完成。` }}</p></div></div>
           <footer><span></span><button class="quiet-button" type="button" :disabled="updatingTaskStatus" @click="cancelTaskCompletion">取消</button><button class="primary-button" type="button" :disabled="updatingTaskStatus" autofocus @click="confirmTaskCompletion">{{ updatingTaskStatus ? '正在完成' : '全部完成' }}</button></footer>
         </section>
       </div>
@@ -929,7 +929,7 @@ async function openTaskModal(categoryId?: string | null, item?: Task, date?: str
   Object.assign(taskDraft, item ? { id: item.id, title: item.title, categoryId: item.categoryId, plannedDate: item.plannedDate, plannedTime: item.plannedTime, plannedEndTime: item.plannedEndTime, scheduleKind: item.scheduleKind, priority: item.priority, repeatRule: item.repeatRule, occurrenceOverrides: item.occurrenceOverrides, reminderOffsets: [...item.reminderOffsets], parentTaskId: item.parentTaskId, failureReason: item.failureReason, notes: item.notes } : { id: undefined, title: '', categoryId: defaultCategoryId, plannedDate: date ?? null, plannedTime: null, plannedEndTime: null, scheduleKind: 'all_day', priority: lastTaskPriority.value, repeatRule: '{"kind":"none"}', occurrenceOverrides: '{}', reminderOffsets: [], parentTaskId: null, failureReason: null, notes: '' })
   Object.assign(repeatDraft, parseRepeatRule(taskDraft.repeatRule))
   const parentTaskId = editingOccurrence.value?.source.id || item?.id
-  childDrafts.value = parentTaskId ? await listTaskChildren(parentTaskId) : []
+  childDrafts.value = parentTaskId ? await listTaskChildren(parentTaskId, editingOccurrence.value?.date ?? null) : []
   deletedChildIds.value = []
   persistedChildIds.value = new Set(childDrafts.value.map(child => child.id))
   priorityOpen.value = false
@@ -949,7 +949,7 @@ async function toggleTaskStatusFromModal() {
   if (editingRepeatRule.value || savingTask.value || updatingTaskStatus.value) return
   const nextStatus: Task['status'] = taskDraftStatus.value === 'todo' ? 'done' : 'todo'
   if (!await persistTaskDraft(false)) return
-  if (!taskDraft.id || editingOccurrence.value || nextStatus === 'todo') {
+  if (!taskDraft.id || nextStatus === 'todo') {
     if (await applyTaskStatusFromModal(nextStatus) && nextStatus === 'done') closeTaskModal()
     return
   }
@@ -973,18 +973,23 @@ async function confirmTaskCompletion() {
 async function applyTaskStatusFromModal(nextStatus: Task['status'], completeChildren = false) {
   if (!taskDraft.id || savingTask.value || updatingTaskStatus.value) return false
   const previousStatus = taskDraftStatus.value
+  const parentId = editingOccurrence.value?.source.id ?? taskDraft.id
   const persistedChildIds = completeChildren
-    ? new Set(tasks.value.filter(task => task.parentTaskId === taskDraft.id).map(task => task.id))
+    ? new Set(tasks.value.filter(task => task.parentTaskId === parentId).map(task => task.id))
     : null
   updatingTaskStatus.value = true
   try {
-    if (editingOccurrence.value) await saveOccurrenceStatus(editingOccurrence.value.source, editingOccurrence.value.date, nextStatus, null)
-    else if (completeChildren) await completeTaskWithChildren(taskDraft.id)
+    if (editingOccurrence.value) {
+      const childDoneIds = completeChildren
+        ? [...persistedChildIds!]
+        : nextStatus === 'todo' ? [] : undefined
+      await saveOccurrenceStatus(editingOccurrence.value.source, editingOccurrence.value.date, nextStatus, null, childDoneIds)
+    } else if (completeChildren) await completeTaskWithChildren(taskDraft.id)
     else await setTaskStatus(taskDraft.id, nextStatus, null)
     if (persistedChildIds) {
       const completedAt = Date.now()
       childDrafts.value = childDrafts.value.map(child => persistedChildIds.has(child.id) && child.status !== 'done' ? { ...child, status: 'done', completedAt, updatedAt: completedAt } : child)
-    } else if (previousStatus === 'done' && nextStatus === 'todo') {
+    } else if (nextStatus === 'todo' && (previousStatus === 'done' || editingOccurrence.value)) {
       const updatedAt = Date.now()
       childDrafts.value = childDrafts.value.map(child => ({ ...child, status: 'todo', failureReason: null, completedAt: null, updatedAt }))
     }
@@ -1029,7 +1034,7 @@ async function persistTaskDraft(rememberPriority = true, showValidation = true) 
     if (invalidChild) throw new Error('请填写子事项标题，或删除该子事项')
     const syncingChildren = effectiveChildDrafts.value
     const syncingChildOrder = new Map(syncingChildren.map((item, index) => [item.id, index]))
-    const savedChildren = await syncTaskChildren({ parentTaskId: saved.id, children: syncingChildren.map((item, index) => ({ ...(persistedChildIds.value.has(item.id) ? { id: item.id } : {}), title: item.title, status: item.status === 'done' ? 'done' : 'todo', sortOrder: index })), deletedIds: deletedChildIds.value })
+    const savedChildren = await syncTaskChildren({ parentTaskId: saved.id, occurrenceDate: editingOccurrence.value?.date ?? null, children: syncingChildren.map((item, index) => ({ ...(persistedChildIds.value.has(item.id) ? { id: item.id } : {}), title: item.title, status: item.status === 'done' ? 'done' : 'todo', sortOrder: index })), deletedIds: deletedChildIds.value })
     await rememberLastTaskCategory(taskInput.categoryId)
     if (rememberPriority) await rememberLastTaskPriority(taskInput.priority)
     childrenSynced = true
@@ -1294,22 +1299,33 @@ function closeTaskMenusOnOutsideClick(event: MouseEvent) { if (!(event.target in
 function handleTaskModalBlankClick(event: MouseEvent) { if (!(event.target instanceof Element)) return; if (!event.target.closest('input, textarea, select, button, a, [draggable="true"]')) void flushTaskDraftSave() }
 function cancelTaskCompletion() { if (updatingTaskStatus.value) return; completeChildrenConfirmOpen.value = false; childCountForCompletion.value = 0 }
 async function saveOccurrence(source: Task, date: string, input: TaskInput, status?: Task['status'], patch: { deleted?: boolean; plannedDate?: string | null } = {}) {
-  const overrides = parseOverrides(source)
+  const latest = tasks.value.find(task => task.id === source.id) ?? source
+  const overrides = parseOverrides(latest)
   const existingPlannedDate = overrides[date]?.plannedDate
-  const plannedDate = patch.plannedDate !== undefined ? patch.plannedDate : input.plannedDate !== source.plannedDate ? input.plannedDate : existingPlannedDate
+  const plannedDate = patch.plannedDate !== undefined ? patch.plannedDate : input.plannedDate !== latest.plannedDate ? input.plannedDate : existingPlannedDate
   overrides[date] = { ...overrides[date], title: input.title, categoryId: input.categoryId, plannedTime: input.plannedTime, plannedEndTime: input.plannedEndTime, scheduleKind: input.scheduleKind, priority: input.priority, reminderOffsets: input.reminderOffsets, notes: input.notes, ...(plannedDate !== undefined ? { plannedDate } : {}), ...patch, ...(status !== undefined ? { status, failureReason: status === 'failed' ? input.failureReason : null } : {}) }
-  return saveTask({ ...source, occurrenceOverrides: JSON.stringify(overrides) })
+  const saved = await saveTask({ ...latest, occurrenceOverrides: JSON.stringify(overrides) })
+  if (editingOccurrence.value?.source.id === source.id) editingOccurrence.value = { ...editingOccurrence.value, source: saved }
+  return saved
 }
-async function saveOccurrenceStatus(source: Task, date: string, status: Task['status'], failureReason: string | null) {
-  const overrides = parseOverrides(source)
-  overrides[date] = { ...overrides[date], status, failureReason: status === 'failed' ? failureReason?.trim() || null : null }
-  return saveTask({ ...source, occurrenceOverrides: JSON.stringify(overrides) })
+async function saveOccurrenceStatus(source: Task, date: string, status: Task['status'], failureReason: string | null, childDoneIds?: string[]) {
+  const latest = tasks.value.find(task => task.id === source.id) ?? source
+  const overrides = parseOverrides(latest)
+  const next = { ...overrides[date], status, failureReason: status === 'failed' ? failureReason?.trim() || null : null }
+  if (childDoneIds !== undefined) {
+    if (childDoneIds.length) next.childDoneIds = childDoneIds
+    else delete next.childDoneIds
+  }
+  overrides[date] = next
+  const saved = await saveTask({ ...latest, occurrenceOverrides: JSON.stringify(overrides) })
+  if (editingOccurrence.value?.source.id === source.id) editingOccurrence.value = { ...editingOccurrence.value, source: saved }
+  return saved
 }
 function chooseRepeat(kind: RepeatRule['kind']) { repeatDraft.kind = kind; if (!repeatDraft.endMode) repeatDraft.endMode = 'never' }
 function applyRepeat() { taskDraft.repeatRule = JSON.stringify(repeatDraft); repeatOpen.value = false; void flushTaskDraftSave() }
 function addChildDraft(afterId?: string) {
   const now = Date.now()
-  const child = { id: crypto.randomUUID(), title: '', categoryId: null, categoryName: null, categoryColor: null, categoryIcon: null, plannedDate: null, plannedTime: null, plannedEndTime: null, scheduleKind: 'all_day' as const, priority: 'not_urgent_not_important' as const, repeatRule: '{"kind":"none"}', occurrenceOverrides: '{}', reminderOffsets: [], sortOrder: childDrafts.value.length, parentTaskId: taskDraft.id || null, status: 'todo' as const, failureReason: null, notes: '', createdAt: now, completedAt: null, updatedAt: now }
+  const child = { id: crypto.randomUUID(), title: '', categoryId: null, categoryName: null, categoryColor: null, categoryIcon: null, plannedDate: null, plannedTime: null, plannedEndTime: null, scheduleKind: 'all_day' as const, priority: 'not_urgent_not_important' as const, repeatRule: '{"kind":"none"}', occurrenceOverrides: '{}', reminderOffsets: [], sortOrder: childDrafts.value.length, parentTaskId: editingOccurrence.value?.source.id || taskDraft.id || null, status: 'todo' as const, failureReason: null, notes: '', createdAt: now, completedAt: null, updatedAt: now }
   const index = afterId ? childDrafts.value.findIndex(item => item.id === afterId) : -1
   const insertionIndex = index >= 0 ? index + 1 : childDrafts.value.length
   childDrafts.value.splice(insertionIndex, 0, child)

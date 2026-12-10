@@ -140,6 +140,7 @@ export interface TaskChildrenInput {
   parentTaskId: string
   children: TaskChildInput[]
   deletedIds: string[]
+  occurrenceDate?: string | null
 }
 
 export type TaskStatus = 'todo' | 'done' | 'failed'

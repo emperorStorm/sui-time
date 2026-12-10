@@ -48,6 +48,7 @@
           </view>
         </view>
         <template v-if="!occurrence">
+          <text v-if="draft.repeatKind !== 'none'" class="permission-hint">子事项完成状态按每次出现记录，请在日程中打开本次事项勾选。</text>
           <view @touchstart.stop="beginSheetTouch" class="subtask-add" @click="guardSheetClick() && (addSubtask())"><text>＋ 添加子事项</text></view>
           <view v-for="(subtask, index) in draft.subtasks" :key="subtask.id" :id="`subtask-${subtask.id}`" :class="['subtask-row', { 'is-dragging': dragIndex === index }]">
             <view class="subtask-drag" :class="{ active: dragIndex === index }" role="button" aria-label="长按拖动排序" @touchstart="recordSubtaskTouch" @longpress="startSubtaskDrag(index)" @touchmove.stop="moveSubtaskDrag" @touchend="landSubtaskDrag" @touchcancel="cancelSubtaskDrag">⋮⋮</view>
@@ -58,8 +59,8 @@
           </view>
         </template>
         <template v-if="occurrence">
-          <text class="permission-hint">正在编辑 {{ occurrence.date }} 的当次事项，重复规则和源子事项保持不变。</text>
-          <view class="source-subtasks" v-if="draft.subtasks.length"><text class="row-label">源子事项（只读）</text><text v-for="child in draft.subtasks" :key="child.id" class="source-subtask">{{ child.title }}</text></view>
+          <text class="permission-hint">正在编辑 {{ occurrence.date }} 的当次事项；子事项名称属于整个重复系列，勾选只影响本次。</text>
+          <view class="source-subtasks" v-if="draft.subtasks.length"><text class="row-label">子事项</text><view v-for="child in draft.subtasks" :key="child.id" class="source-subtask-row"><button @touchstart.stop="beginSheetTouch" :class="['subtask-check', { done: child.status === 'done' }]" :aria-label="child.status === 'done' ? '恢复子事项' : '完成子事项'" @click="guardSheetClick() && (toggleSubtask(child))">{{ child.status === 'done' ? '✓' : '○' }}</button><text class="source-subtask">{{ child.title }}</text></view></view>
         </template>
         <text class="row-label">备注</text>
         <textarea @touchstart.stop="beginSheetTouch" class="note-area" v-model="draft.notes" auto-height :maxlength="Math.max(1000, draft.notes.length)" @blur="flushDraft()" placeholder="备注：记录一些细节，未来的自己会感谢你。" />
@@ -630,7 +631,7 @@ async function drainDraft(session) {
       const version = revision
       const options = { rememberDefaults: newSession }
       if (draft.id) options.expectedSnapshot = expectedSnapshot
-      let saved = saveTask(taskInput(), occurrence.value ? undefined : draft.subtasks.map(child => ({ ...child })), options)
+      let saved = saveTask(taskInput(), draft.subtasks.map(child => ({ ...child })), options)
       if (saved && typeof saved.then === 'function') saved = await saved
       if (session !== generation) return false
       expectedSnapshot = saved.taskSnapshot
@@ -832,12 +833,17 @@ async function changeStatus(status) {
   const token = interaction
   try {
     if (!await flushDraft(true) || session !== generation || token !== interaction || props.suspended || !props.visible) return
-    if (status === 'done' && !occurrence.value && draft.subtasks.filter(child => child.title.trim()).length >= 2) {
-      const result = await new Promise(resolve => uni.showModal({ title: '完成全部子事项？', content: '确认后将同时完成该事项及全部子事项。', success: resolve, fail: () => resolve({ confirm: false }) }))
+    if (status === 'done' && draft.subtasks.filter(child => child.title.trim()).length >= 2) {
+      const result = await new Promise(resolve => uni.showModal({
+        title: occurrence.value ? '完成本次及全部子事项？' : '完成全部子事项？',
+        content: occurrence.value ? '确认后将同时完成本次事项及本次全部子事项。' : '确认后将同时完成该事项及全部子事项。',
+        success: resolve,
+        fail: () => resolve({ confirm: false })
+      }))
       if (!result.confirm || session !== generation || token !== interaction || props.suspended) return
     }
     const version = revision
-    const saved = saveTask(taskInput(), occurrence.value ? undefined : draft.subtasks.map(child => ({ ...child })), { status, rememberDefaults: newSession, expectedSnapshot })
+    const saved = saveTask(taskInput(), draft.subtasks.map(child => ({ ...child })), { status, ...(occurrence.value && status !== 'failed' ? { cascadeChildren: true } : {}), rememberDefaults: newSession, expectedSnapshot })
     expectedSnapshot = saved.taskSnapshot
     conflict = false
     if (revision === version) dirty.value = false
@@ -890,7 +896,8 @@ defineExpose({ requestClose, flushDraft })
 <style scoped>
 .sheet-body.is-busy { pointer-events: none; }
 .source-subtasks { margin: 16rpx 0; }
-.source-subtask { display: block; padding: 12rpx 0; font-size: 26rpx; color: var(--muted); overflow-wrap: anywhere; }
+.source-subtask-row { display: flex; align-items: center; gap: 12rpx; }
+.source-subtask { flex: 1; display: block; padding: 12rpx 0; font-size: 26rpx; color: var(--muted); overflow-wrap: anywhere; }
 .sheet-footer { flex: 0 0 auto; padding: 16rpx 32rpx 12rpx; border-top: 2rpx solid #e7eef7; background: #f8fbff; }
 .save-feedback { display: flex; align-items: center; justify-content: space-between; min-height: 36rpx; color: var(--muted); font-size: 23rpx; overflow-wrap: anywhere; }
 .save-feedback .save-error { margin: 0; }

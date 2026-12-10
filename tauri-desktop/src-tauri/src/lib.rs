@@ -254,9 +254,15 @@ fn remove_user_task(app: tauri::AppHandle, task_id: String) -> Result<(), String
 fn list_user_task_children(
     app: tauri::AppHandle,
     parent_task_id: String,
+    occurrence_date: Option<String>,
 ) -> Result<Vec<Task>, String> {
     let conn = open_app_db(&app)?;
-    list_task_children(&conn, &require_user_id(&conn)?, &parent_task_id)
+    list_task_children(
+        &conn,
+        &require_user_id(&conn)?,
+        &parent_task_id,
+        occurrence_date.as_deref(),
+    )
 }
 
 #[tauri::command]

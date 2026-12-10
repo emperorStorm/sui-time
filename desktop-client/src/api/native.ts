@@ -521,17 +521,41 @@ export async function removeTask(taskId: string) {
   demoTasks = demoTasks.filter(item => item.id !== taskId)
 }
 
-export async function listTaskChildren(parentTaskId: string): Promise<Task[]> {
-  if (isTauriRuntime()) return invoke('list_user_task_children', { parentTaskId })
+function demoChildDoneIds(parent: Task, date: string) {
+  try {
+    const overrides = JSON.parse(parent.occurrenceOverrides || '{}') as Record<string, { childDoneIds?: unknown }>
+    const ids = overrides[date]?.childDoneIds
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])
+  } catch {
+    return new Set<string>()
+  }
+}
+
+function isDemoRepeatingTask(task: Task) {
+  try {
+    return (JSON.parse(task.repeatRule) as { kind?: unknown }).kind !== 'none'
+  } catch {
+    return false
+  }
+}
+
+export async function listTaskChildren(parentTaskId: string, occurrenceDate?: string | null): Promise<Task[]> {
+  if (isTauriRuntime()) return invoke('list_user_task_children', { parentTaskId, occurrenceDate: occurrenceDate ?? null })
   const parent = demoTasks.find(item => item.id === parentTaskId)
   if (!parent) throw new Error('事项不存在')
-  return demoTasks.filter(item => item.parentTaskId === parentTaskId).sort((left, right) => left.sortOrder - right.sortOrder).map(item => ({ ...item }))
+  const children = demoTasks.filter(item => item.parentTaskId === parentTaskId).sort((left, right) => left.sortOrder - right.sortOrder).map(item => ({ ...item }))
+  if (!occurrenceDate || !isDemoRepeatingTask(parent)) return children
+  const done = demoChildDoneIds(parent, occurrenceDate)
+  return children.map(item => ({ ...item, status: done.has(item.id) ? 'done' : 'todo', completedAt: null }))
 }
 
 export async function syncTaskChildren(input: TaskChildrenInput): Promise<Task[]> {
   if (isTauriRuntime()) return invoke('sync_user_task_children', { input })
   const parent = demoTasks.find(item => item.id === input.parentTaskId)
   if (!parent) throw new Error('事项不存在')
+  const occurrenceDate = input.occurrenceDate || null
+  const preserveStatus = Boolean(occurrenceDate && isDemoRepeatingTask(parent))
+  if (occurrenceDate && !preserveStatus) throw new Error('非重复事项不支持按出现保存子事项')
   const children = demoTasks.filter(item => item.parentTaskId === input.parentTaskId)
   const deletedIds = new Set(input.deletedIds)
   if (deletedIds.size !== input.deletedIds.length || input.deletedIds.some(id => !children.some(item => item.id === id))) throw new Error('子事项不存在或无权修改')
@@ -552,23 +576,52 @@ export async function syncTaskChildren(input: TaskChildrenInput): Promise<Task[]
   for (const child of input.children) {
     const existing = child.id ? currentById.get(child.id) : undefined
     if (existing) {
-      nextTasks = nextTasks.map(item => item.id === existing.id ? { ...item, title: child.title.trim(), status: child.status, sortOrder: child.sortOrder, failureReason: null, completedAt: child.status === 'done' ? now : null, updatedAt: now } : item)
+      nextTasks = nextTasks.map(item => item.id === existing.id ? {
+        ...item,
+        title: child.title.trim(),
+        ...(preserveStatus ? {} : { status: child.status, failureReason: null, completedAt: child.status === 'done' ? now : null }),
+        sortOrder: child.sortOrder,
+        updatedAt: now
+      } : item)
     } else {
       const created = task(child.title.trim(), null, null, null, '')
-      nextTasks.push({ ...created, id: crypto.randomUUID(), parentTaskId: input.parentTaskId, sortOrder: child.sortOrder, status: child.status, completedAt: child.status === 'done' ? now : null, updatedAt: now })
+      const status = preserveStatus ? 'todo' : child.status
+      nextTasks.push({ ...created, id: crypto.randomUUID(), parentTaskId: input.parentTaskId, sortOrder: child.sortOrder, status, completedAt: status === 'done' ? now : null, updatedAt: now })
     }
   }
-  const nextChildren = nextTasks.filter(item => item.parentTaskId === input.parentTaskId)
-  if (!parent.parentTaskId && parent.status !== 'failed' && isNonRepeatingTask(parent) && nextChildren.length) {
-    const nextStatus: TaskStatus = nextChildren.every(item => item.status === 'done') ? 'done' : 'todo'
-    if (parent.status !== nextStatus) {
-      nextTasks = nextTasks.map(item => item.id === parent.id
-        ? { ...item, status: nextStatus, failureReason: null, completedAt: nextStatus === 'done' ? now : null, updatedAt: now }
-        : item)
+  if (preserveStatus && occurrenceDate) {
+    const overrides = (() => {
+      try {
+        const value = JSON.parse(parent.occurrenceOverrides || '{}')
+        return value && !Array.isArray(value) && typeof value === 'object' ? value as Record<string, Record<string, unknown>> : {}
+      } catch {
+        return {} as Record<string, Record<string, unknown>>
+      }
+    })()
+    if (deletedIds.size) {
+      Object.values(overrides).forEach(entry => {
+        if (Array.isArray(entry?.childDoneIds)) entry.childDoneIds = entry.childDoneIds.filter(id => typeof id === 'string' && !deletedIds.has(id))
+      })
+    }
+    const doneIds = [...new Set(input.children.filter(child => child.status === 'done' && child.id && !deletedIds.has(child.id)).map(child => child.id as string))]
+    overrides[occurrenceDate] = { ...overrides[occurrenceDate], childDoneIds: doneIds }
+    nextTasks = nextTasks.map(item => item.id === parent.id ? { ...item, occurrenceOverrides: JSON.stringify(overrides), updatedAt: now } : item)
+  } else {
+    const nextChildren = nextTasks.filter(item => item.parentTaskId === input.parentTaskId)
+    if (!parent.parentTaskId && parent.status !== 'failed' && isNonRepeatingTask(parent) && nextChildren.length) {
+      const nextStatus: TaskStatus = nextChildren.every(item => item.status === 'done') ? 'done' : 'todo'
+      if (parent.status !== nextStatus) {
+        nextTasks = nextTasks.map(item => item.id === parent.id
+          ? { ...item, status: nextStatus, failureReason: null, completedAt: nextStatus === 'done' ? now : null, updatedAt: now }
+          : item)
+      }
     }
   }
   demoTasks = nextTasks
-  return demoTasks.filter(item => item.parentTaskId === input.parentTaskId).sort((left, right) => left.sortOrder - right.sortOrder).map(item => ({ ...item }))
+  const result = demoTasks.filter(item => item.parentTaskId === input.parentTaskId).sort((left, right) => left.sortOrder - right.sortOrder).map(item => ({ ...item }))
+  if (!preserveStatus || !occurrenceDate) return result
+  const done = demoChildDoneIds(demoTasks.find(item => item.id === parent.id) || parent, occurrenceDate)
+  return result.map(item => ({ ...item, status: done.has(item.id) ? 'done' : 'todo', completedAt: null }))
 }
 
 function isNonRepeatingTask(task: Task) {

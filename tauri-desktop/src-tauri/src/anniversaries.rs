@@ -527,7 +527,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            12
+            13
         );
         assert_eq!(
             conn.query_row("SELECT count(*) FROM users", [], |row| row.get::<_, i64>(0))

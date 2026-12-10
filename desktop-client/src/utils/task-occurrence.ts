@@ -9,7 +9,9 @@ export function parseRepeatRule(value: string): RepeatRule {
   }
 }
 
-export function parseOverrides(item: Task): Record<string, Partial<Task> & { deleted?: boolean }> {
+export type OccurrenceOverride = Partial<Task> & { deleted?: boolean; childDoneIds?: string[] }
+
+export function parseOverrides(item: Task): Record<string, OccurrenceOverride> {
   try {
     return JSON.parse(item.occurrenceOverrides || '{}')
   } catch {

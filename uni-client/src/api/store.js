@@ -195,7 +195,22 @@ export function saveTask(input, children, options = {}) {
   if (occurrence) {
     const overrides = parseOverrides(existing)
     const { title, categoryId, plannedDate, plannedTime, plannedEndTime, scheduleKind, priority, reminderOffsets, notes } = normalized
-    overrides[occurrence.date] = { ...overrides[occurrence.date], title, categoryId, plannedDate, plannedTime, plannedEndTime, scheduleKind, priority, reminderOffsets, notes }
+    const entry = { ...overrides[occurrence.date], title, categoryId, plannedDate, plannedTime, plannedEndTime, scheduleKind, priority, reminderOffsets, notes }
+    if (options.status === 'failed') {
+      // 标记失败不改变本次子事项完成态
+    } else if (children !== undefined) {
+      if (!Array.isArray(children)) throw new Error('子事项数据无效')
+      const childIds = data.tasks.filter(task => isActive(task) && task.parentTaskId === id).map(task => task.id)
+      entry.childDoneIds = options.cascadeChildren && options.status === 'done'
+        ? childIds
+        : options.cascadeChildren && options.status === 'todo'
+          ? []
+          : [...new Set(children.filter(child => child && child.status === 'done' && typeof child.id === 'string' && childIds.includes(child.id)).map(child => child.id))]
+    } else if (options.cascadeChildren && (options.status === 'done' || options.status === 'todo')) {
+      const childIds = data.tasks.filter(task => isActive(task) && task.parentTaskId === id).map(task => task.id)
+      entry.childDoneIds = options.status === 'done' ? childIds : []
+    }
+    overrides[occurrence.date] = entry
     saved = { ...existing, occurrenceOverrides: JSON.stringify(overrides), updatedAt: now }
   }
   let tasks = existing ? data.tasks.map(task => task.id === id ? saved : task) : [saved, ...data.tasks]
@@ -302,7 +317,15 @@ export function setTaskStatus(id, status) {
 }
 
 export function listChildren(parentId) {
-  return listTasks().filter((item) => item.parentTaskId === (parseOccurrenceId(parentId)?.sourceId || parentId)).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+  const occurrence = parseOccurrenceId(parentId)
+  const sourceId = occurrence?.sourceId || parentId
+  const children = listTasks().filter((item) => item.parentTaskId === sourceId).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+  if (!occurrence) return children
+  const source = listTasks().find((item) => item.id === sourceId)
+  if (!source) return children
+  const ids = parseOverrides(source)[occurrence.date]?.childDoneIds
+  const done = new Set(Array.isArray(ids) ? ids : [])
+  return children.map((child) => ({ ...child, status: done.has(child.id) ? 'done' : 'todo', completedAt: null }))
 }
 
 function isVisible(task, view) {

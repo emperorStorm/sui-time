@@ -672,16 +672,50 @@ test('两子事项完成确认取消不写状态，确认后通过原子保存�
   } finally { ui.close() }
 })
 
-test('当次事项保存不提交源子事项，状态使用同一个单次ID', async () => {
+test('当次事项保存提交子事项状态用于本次完成态，不提交系列定义', async () => {
   const ui = await editor()
   try {
     ui.draft.id = 'parent@2026-10-27'
     ui.draft.notes = '当次备注'
     await ui.changeStatus('failed')
     assert.equal(ui.writes.at(-1).input.id, 'parent@2026-10-27')
-    assert.equal(ui.writes.at(-1).children, undefined)
+    assert.deepEqual(ui.writes.at(-1).children, [])
     assert.equal(ui.writes.at(-1).options.status, 'failed')
   } finally { ui.close() }
+})
+
+test('重复实例子事项完成状态按出现隔离，子行保持系列定义', () => {
+  const item = realStore.saveTask({ title: '按出现隔离周报', plannedDate: '2026-12-11', repeatRule: '{"kind":"weekly"}' }, [{ title: '工时' }, { title: 'WPS在线周报' }])
+  const [first, second] = realStore.listChildren(item.id)
+  const id = `${item.id}@2026-12-11`
+  realStore.saveTask({ id }, [{ ...first, status: 'done' }, { ...second, status: 'todo' }])
+  assert.deepEqual(realStore.listChildren(id).map(child => child.status), ['done', 'todo'])
+  assert.deepEqual(realStore.listChildren(`${item.id}@2026-12-18`).map(child => child.status), ['todo', 'todo'])
+  assert.deepEqual(realStore.listChildren(item.id).map(child => child.status), ['todo', 'todo'])
+  const overrides = JSON.parse(realStore.findTask(item.id).occurrenceOverrides)
+  assert.deepEqual(overrides['2026-12-11'].childDoneIds, [first.id])
+})
+
+test('重复实例完成本次级联子项，恢复待办清空，列表快捷切换不清空', () => {
+  const item = realStore.saveTask({ title: '级联周报', plannedDate: '2026-12-11', repeatRule: '{"kind":"weekly"}' }, [{ title: '工时' }, { title: 'WPS在线周报' }])
+  const children = realStore.listChildren(item.id)
+  const id = `${item.id}@2026-12-11`
+  realStore.saveTask({ id }, children, { status: 'done', cascadeChildren: true })
+  assert.deepEqual(realStore.listChildren(id).map(child => child.status), ['done', 'done'])
+  assert.deepEqual(realStore.listChildren(`${item.id}@2026-12-18`).map(child => child.status), ['todo', 'todo'])
+  realStore.setTaskStatus(id, 'todo')
+  assert.deepEqual(realStore.listChildren(id).map(child => child.status), ['done', 'done'])
+  realStore.saveTask({ id }, realStore.listChildren(id), { status: 'todo', cascadeChildren: true })
+  assert.deepEqual(realStore.listChildren(id).map(child => child.status), ['todo', 'todo'])
+})
+
+test('重复实例标记失败保留本次子事项完成态', () => {
+  const item = realStore.saveTask({ title: '失败周报', plannedDate: '2026-12-11', repeatRule: '{"kind":"weekly"}' }, [{ title: '工时' }])
+  const [child] = realStore.listChildren(item.id)
+  const id = `${item.id}@2026-12-11`
+  realStore.saveTask({ id }, [{ ...child, status: 'done' }])
+  realStore.saveTask({ id }, realStore.listChildren(id), { status: 'failed' })
+  assert.deepEqual(realStore.listChildren(id).map(item => item.status), ['done'])
 })
 
 test('子项换位只调整数组顺序，取消拖动恢复开始前顺序', async () => {

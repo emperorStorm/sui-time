@@ -34,7 +34,7 @@ use crate::sync_repo::{
 const ACTIVE_USER_KEY: &str = "active_user_id";
 const LAST_TASK_CATEGORY_KEY_PREFIX: &str = "last_task_category:";
 const LAST_TASK_PRIORITY_KEY_PREFIX: &str = "last_task_priority:";
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 const BACKUP_MAGIC: &[u8] = b"SUITIME-BACKUP-1";
 const BACKUP_SALT_LENGTH: usize = 16;
 const BACKUP_NONCE_LENGTH: usize = 12;
@@ -142,6 +142,9 @@ pub fn initialize(conn: &Connection) -> Result<(), String> {
     }
     if version < 12 {
         migrate_to_v12(conn)?;
+    }
+    if version < 13 {
+        migrate_to_v13(conn)?;
     }
     Ok(())
 }
@@ -526,6 +529,101 @@ fn migrate_to_v12(conn: &Connection) -> Result<(), String> {
              CREATE INDEX IF NOT EXISTS idx_anniversary_records_owner_updated ON anniversary_records(owner_id, updated_at);
              PRAGMA user_version = 12;",
         )
+        .map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+fn migrate_to_v13(conn: &Connection) -> Result<(), String> {
+    let transaction = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let repeating_tasks = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT id, owner_id, planned_date, occurrence_overrides
+                 FROM tasks
+                 WHERE parent_task_id IS NULL
+                   AND deleted_at IS NULL
+                   AND planned_date IS NOT NULL
+                   AND json_valid(repeat_rule) = 1
+                   AND COALESCE(json_extract(repeat_rule, '$.kind'), 'none') <> 'none'",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    let now = now_millis();
+    for (task_id, owner_id, planned_date, occurrence_overrides) in repeating_tasks {
+        if planned_date.trim().is_empty() {
+            continue;
+        }
+        let done_ids = {
+            let mut statement = transaction
+                .prepare(
+                    "SELECT id FROM tasks
+                     WHERE owner_id = ?1 AND parent_task_id = ?2 AND status = 'done' AND deleted_at IS NULL
+                     ORDER BY sort_order, created_at, id",
+                )
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map(params![owner_id, task_id], |row| row.get::<_, String>(0))
+                .map_err(|error| error.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?
+        };
+        if done_ids.is_empty() {
+            continue;
+        }
+        let mut overrides = match serde_json::from_str::<serde_json::Value>(&occurrence_overrides) {
+            Ok(serde_json::Value::Object(value)) => value,
+            _ => serde_json::Map::new(),
+        };
+        let entry = overrides
+            .entry(planned_date)
+            .or_insert_with(|| serde_json::json!({}));
+        if !entry.is_object() {
+            *entry = serde_json::json!({});
+        }
+        let entry = entry.as_object_mut().unwrap();
+        let mut merged: Vec<String> = entry
+            .get("childDoneIds")
+            .and_then(serde_json::Value::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| id.as_str().map(ToOwned::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in done_ids {
+            if !merged.contains(&id) {
+                merged.push(id);
+            }
+        }
+        entry.insert("childDoneIds".to_string(), serde_json::json!(merged));
+        transaction
+            .execute(
+                "UPDATE tasks SET occurrence_overrides = ?1, updated_at = ?2 WHERE id = ?3",
+                params![
+                    serde_json::Value::Object(overrides).to_string(),
+                    now,
+                    task_id
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    transaction
+        .execute_batch("PRAGMA user_version = 13;")
         .map_err(|error| error.to_string())?;
     transaction.commit().map_err(|error| error.to_string())
 }
@@ -979,12 +1077,31 @@ pub fn list_tasks(conn: &Connection, owner_id: &str) -> Result<Vec<Task>, String
         .map_err(|error| error.to_string())
 }
 
+fn occurrence_child_done_ids(overrides_json: &str, date: &str) -> HashSet<String> {
+    serde_json::from_str::<serde_json::Value>(overrides_json)
+        .ok()
+        .and_then(|value| value.get(date).cloned())
+        .and_then(|entry| entry.get("childDoneIds").cloned())
+        .and_then(|ids| ids.as_array().cloned())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_str().map(ToOwned::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub fn list_task_children(
     conn: &Connection,
     owner_id: &str,
     parent_task_id: &str,
+    occurrence_date: Option<&str>,
 ) -> Result<Vec<Task>, String> {
-    get_task(conn, owner_id, parent_task_id)?.ok_or_else(|| "事项不存在或无权修改".to_string())?;
+    let parent = get_task(conn, owner_id, parent_task_id)?
+        .ok_or_else(|| "事项不存在或无权修改".to_string())?;
+    if let Some(date) = occurrence_date {
+        validate_date(Some(date))?;
+    }
     let mut statement = conn
         .prepare(
             "SELECT tasks.id, tasks.title, tasks.category_id, categories.name, categories.color, categories.icon, tasks.planned_date, tasks.planned_time, tasks.planned_end_time, tasks.schedule_kind, tasks.priority, tasks.repeat_rule, tasks.occurrence_overrides, tasks.reminder_offsets, tasks.sort_order, tasks.parent_task_id, tasks.status, tasks.notes, tasks.created_at, tasks.completed_at, tasks.updated_at, tasks.failure_reason
@@ -996,8 +1113,23 @@ pub fn list_task_children(
     let rows = statement
         .query_map(params![owner_id, parent_task_id], task_from_row)
         .map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())
+    let mut children = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    if let Some(date) = occurrence_date {
+        if !is_non_repeating_task(&parent) {
+            let done_ids = occurrence_child_done_ids(&parent.occurrence_overrides, date);
+            for child in &mut children {
+                child.status = if done_ids.contains(&child.id) {
+                    "done".to_string()
+                } else {
+                    "todo".to_string()
+                };
+                child.completed_at = None;
+            }
+        }
+    }
+    Ok(children)
 }
 
 pub fn reschedule_overdue_tasks(
@@ -1134,10 +1266,17 @@ pub fn sync_task_children(
         .map_err(|error| error.to_string())?;
     let parent = get_task(&transaction, owner_id, &input.parent_task_id)?
         .ok_or_else(|| "事项不存在或无权修改".to_string())?;
+    let occurrence_date = input.occurrence_date.as_deref();
+    if let Some(date) = occurrence_date {
+        validate_date(Some(date))?;
+        if is_non_repeating_task(&parent) {
+            return Err("非重复事项不支持按出现保存子事项".to_string());
+        }
+    }
 
     let mut deleted_ids = HashSet::new();
     for child_id in &input.deleted_ids {
-        if !deleted_ids.insert(child_id) {
+        if !deleted_ids.insert(child_id.clone()) {
             return Err("子事项删除列表重复".to_string());
         }
         let child = get_task(&transaction, owner_id, child_id)?
@@ -1147,6 +1286,16 @@ pub fn sync_task_children(
     }
 
     let now = now_millis();
+    let mut done_ids = Vec::new();
+    for child in &input.children {
+        if child.status == "done" {
+            if let Some(id) = child.id.as_ref() {
+                if !deleted_ids.contains(id) && !done_ids.contains(id) {
+                    done_ids.push(id.clone());
+                }
+            }
+        }
+    }
     let mut seen_ids = HashSet::new();
     let mut seen_sort_orders = HashSet::new();
     for child in input.children {
@@ -1160,11 +1309,72 @@ pub fn sync_task_children(
             child,
             now,
             &mut seen_ids,
+            occurrence_date.is_some(),
         )?;
     }
-    sync_parent_status_from_children(&transaction, owner_id, &parent, now)?;
+    if let Some(date) = occurrence_date {
+        write_occurrence_child_status(
+            &transaction,
+            owner_id,
+            &parent,
+            date,
+            &done_ids,
+            &deleted_ids,
+            now,
+        )?;
+    } else {
+        sync_parent_status_from_children(&transaction, owner_id, &parent, now)?;
+    }
     transaction.commit().map_err(|error| error.to_string())?;
-    list_task_children(conn, owner_id, &input.parent_task_id)
+    list_task_children(conn, owner_id, &input.parent_task_id, occurrence_date)
+}
+
+fn write_occurrence_child_status(
+    conn: &Connection,
+    owner_id: &str,
+    parent: &Task,
+    date: &str,
+    done_ids: &[String],
+    deleted_ids: &HashSet<String>,
+    now: i64,
+) -> Result<(), String> {
+    let mut overrides =
+        match serde_json::from_str::<serde_json::Value>(&parent.occurrence_overrides) {
+            Ok(serde_json::Value::Object(value)) => value,
+            _ => serde_json::Map::new(),
+        };
+    if !deleted_ids.is_empty() {
+        for entry in overrides.values_mut() {
+            let Some(object) = entry.as_object_mut() else {
+                continue;
+            };
+            let Some(ids) = object.get_mut("childDoneIds") else {
+                continue;
+            };
+            if let Some(array) = ids.as_array_mut() {
+                array.retain(|id| id.as_str().is_some_and(|id| !deleted_ids.contains(id)));
+            }
+        }
+    }
+    let entry = overrides
+        .entry(date.to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if !entry.is_object() {
+        *entry = serde_json::json!({});
+    }
+    entry
+        .as_object_mut()
+        .unwrap()
+        .insert("childDoneIds".to_string(), serde_json::json!(done_ids));
+    let merged = normalize_occurrence_overrides(&serde_json::Value::Object(overrides).to_string())?;
+    write_tasks(
+        conn,
+        owner_id,
+        "UPDATE tasks SET occurrence_overrides = ?1, updated_at = ?2 WHERE id = ?3 AND owner_id = ?4 AND deleted_at IS NULL",
+        params![merged, now, parent.id, owner_id],
+        now,
+    )?;
+    Ok(())
 }
 
 fn sync_parent_status_from_children(
@@ -1220,6 +1430,7 @@ fn sync_child_task(
     child: TaskChildInput,
     now: i64,
     seen_ids: &mut HashSet<String>,
+    preserve_status: bool,
 ) -> Result<(), String> {
     let title = child.title.trim();
     if title.is_empty() || title.chars().count() > 120 {
@@ -1231,19 +1442,27 @@ fn sync_child_task(
     if child.sort_order < 0 {
         return Err("子事项顺序无效".to_string());
     }
-    let completed_at = if child.status == "done" {
-        Some(now)
+    let status = if preserve_status {
+        "todo"
     } else {
-        None
+        child.status.as_str()
     };
+    let completed_at = if status == "done" { Some(now) } else { None };
     if let Some(id) = child.id {
         if !seen_ids.insert(id.clone()) {
             return Err("子事项重复".to_string());
         }
-        let changed = write_tasks(conn, owner_id,
+        let changed = if preserve_status {
+            write_tasks(conn, owner_id,
+                "UPDATE tasks SET title = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4 AND owner_id = ?5 AND parent_task_id = ?6 AND deleted_at IS NULL",
+                params![title, child.sort_order, now, id, owner_id, parent_task_id], now,
+            )?
+        } else {
+            write_tasks(conn, owner_id,
                 "UPDATE tasks SET title = ?1, status = ?2, failure_reason = NULL, completed_at = ?3, sort_order = ?4, updated_at = ?5 WHERE id = ?6 AND owner_id = ?7 AND parent_task_id = ?8 AND deleted_at IS NULL",
-                params![title, child.status, completed_at, child.sort_order, now, id, owner_id, parent_task_id], now,
-            )?;
+                params![title, status, completed_at, child.sort_order, now, id, owner_id, parent_task_id], now,
+            )?
+        };
         if changed == 0 {
             return Err("子事项不存在或无权修改".to_string());
         }
@@ -1253,7 +1472,7 @@ fn sync_child_task(
     write_tasks(conn, owner_id,
         "INSERT INTO tasks (id, owner_id, title, category_id, planned_date, planned_time, planned_end_time, schedule_kind, priority, repeat_rule, occurrence_overrides, reminder_offsets, sort_order, parent_task_id, status, failure_reason, notes, created_at, completed_at, updated_at)
          VALUES (?1, ?2, ?3, NULL, NULL, NULL, NULL, 'all_day', 'not_urgent_not_important', '{\"kind\":\"none\"}', '{}', '[]', ?4, ?5, ?6, NULL, '', ?7, ?8, ?7)",
-        params![Uuid::new_v4().to_string(), owner_id, title, child.sort_order, parent_task_id, child.status, now, completed_at], now,
+        params![Uuid::new_v4().to_string(), owner_id, title, child.sort_order, parent_task_id, status, now, completed_at], now,
     )?;
     Ok(())
 }
@@ -1444,6 +1663,28 @@ fn normalize_occurrence_overrides(value: &str) -> Result<String, String> {
                     .map(serde_json::Value::String)
                     .unwrap_or(serde_json::Value::Null),
             );
+        }
+        if let Some(value) = override_item.get_mut("childDoneIds") {
+            let array = value
+                .as_array()
+                .ok_or_else(|| "重复事项实例子事项状态无效".to_string())?;
+            if array.len() > 500
+                || array.iter().any(|id| match id.as_str() {
+                    Some(id) => id.trim().is_empty(),
+                    None => true,
+                })
+            {
+                return Err("重复事项实例子事项状态无效".to_string());
+            }
+            let mut seen = HashSet::new();
+            let mut deduped = Vec::with_capacity(array.len());
+            for id in array {
+                let id = id.as_str().unwrap().trim();
+                if seen.insert(id.to_string()) {
+                    deduped.push(serde_json::Value::String(id.to_string()));
+                }
+            }
+            *value = serde_json::Value::Array(deduped);
         }
     }
     serde_json::to_string(&parsed).map_err(|error| error.to_string())
@@ -2070,7 +2311,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            12
+            13
         );
     }
 
@@ -2387,7 +2628,7 @@ mod tests {
         )
         .unwrap();
         delete_task(&conn, "one", &child.id).unwrap();
-        assert!(list_task_children(&conn, "one", &parent.id)
+        assert!(list_task_children(&conn, "one", &parent.id, None)
             .unwrap()
             .is_empty());
         assert_eq!(
@@ -3055,6 +3296,7 @@ mod tests {
                     },
                 ],
                 deleted_ids: vec![second.id.clone()],
+                occurrence_date: None,
             },
         )
         .unwrap();
@@ -3085,6 +3327,7 @@ mod tests {
                     },
                 ],
                 deleted_ids: vec![],
+                occurrence_date: None,
             },
         )
         .unwrap();
@@ -3112,6 +3355,7 @@ mod tests {
                     },
                 ],
                 deleted_ids: vec![added.id.clone()],
+                occurrence_date: None,
             },
         );
         assert!(result.is_err());
@@ -3130,6 +3374,7 @@ mod tests {
                 parent_task_id: parent.id,
                 children: vec![],
                 deleted_ids: vec![],
+                occurrence_date: None,
             },
         )
         .is_err());
@@ -3190,6 +3435,7 @@ mod tests {
                     },
                 ],
                 deleted_ids: vec![],
+                occurrence_date: None,
             },
         )
         .unwrap();
@@ -3217,6 +3463,7 @@ mod tests {
                     },
                 ],
                 deleted_ids: vec![],
+                occurrence_date: None,
             },
         );
         assert!(result.is_err());
@@ -3255,6 +3502,7 @@ mod tests {
                     },
                 ],
                 deleted_ids: vec![],
+                occurrence_date: None,
             },
         )
         .unwrap();
@@ -3325,6 +3573,7 @@ mod tests {
                     },
                 ],
                 deleted_ids: vec![],
+                occurrence_date: None,
             },
         )
         .unwrap();
@@ -3370,6 +3619,7 @@ mod tests {
                     status: "done".to_string(),
                 }],
                 deleted_ids: vec![],
+                occurrence_date: None,
             },
         )
         .unwrap();
@@ -3395,6 +3645,7 @@ mod tests {
                 parent_task_id: standalone.id.clone(),
                 children: vec![],
                 deleted_ids: vec![],
+                occurrence_date: None,
             },
         )
         .unwrap();
@@ -3480,6 +3731,408 @@ mod tests {
         assert_eq!(migrated.status, "todo");
         assert!(migrated.completed_at.is_none());
         assert_eq!(overrides["2026-08-07"]["status"], "done");
+    }
+
+    #[test]
+    fn occurrence_child_status_is_isolated_per_date() {
+        let conn = memory_db();
+        let owner = create_initial_account(&conn, &account("重复子事项用户")).unwrap();
+        let parent = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "每周周报",
+                Some("2026-12-11"),
+                None,
+                r#"{"kind":"weekly"}"#,
+                None,
+            ),
+        )
+        .unwrap();
+        let first = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "工时",
+                None,
+                None,
+                r#"{"kind":"none"}"#,
+                Some(parent.id.clone()),
+            ),
+        )
+        .unwrap();
+        let second = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "WPS在线周报",
+                None,
+                None,
+                r#"{"kind":"none"}"#,
+                Some(parent.id.clone()),
+            ),
+        )
+        .unwrap();
+
+        let synced = sync_task_children(
+            &conn,
+            &owner.id,
+            TaskChildrenInput {
+                parent_task_id: parent.id.clone(),
+                children: vec![
+                    TaskChildInput {
+                        id: Some(first.id.clone()),
+                        sort_order: 0,
+                        title: first.title.clone(),
+                        status: "done".to_string(),
+                    },
+                    TaskChildInput {
+                        id: Some(second.id.clone()),
+                        sort_order: 1,
+                        title: second.title.clone(),
+                        status: "todo".to_string(),
+                    },
+                    TaskChildInput {
+                        id: None,
+                        sort_order: 2,
+                        title: "新子项".to_string(),
+                        status: "done".to_string(),
+                    },
+                ],
+                deleted_ids: vec![],
+                occurrence_date: Some("2026-12-11".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            synced
+                .iter()
+                .find(|child| child.id == first.id)
+                .unwrap()
+                .status,
+            "done"
+        );
+        assert_eq!(
+            synced
+                .iter()
+                .find(|child| child.id == second.id)
+                .unwrap()
+                .status,
+            "todo"
+        );
+        assert_eq!(
+            synced
+                .iter()
+                .find(|child| child.title == "新子项")
+                .unwrap()
+                .status,
+            "todo"
+        );
+        // 子行只代表系列定义，不被单次出现改写
+        assert_eq!(
+            get_task(&conn, &owner.id, &first.id)
+                .unwrap()
+                .unwrap()
+                .status,
+            "todo"
+        );
+        let base = list_task_children(&conn, &owner.id, &parent.id, Some("2026-12-11")).unwrap();
+        assert_eq!(
+            base.iter()
+                .find(|child| child.id == first.id)
+                .unwrap()
+                .status,
+            "done"
+        );
+        let next = list_task_children(&conn, &owner.id, &parent.id, Some("2026-12-18")).unwrap();
+        assert!(next.iter().all(|child| child.status == "todo"));
+        let plain = list_task_children(&conn, &owner.id, &parent.id, None).unwrap();
+        assert!(plain.iter().all(|child| child.status == "todo"));
+    }
+
+    #[test]
+    fn occurrence_child_status_clears_and_prunes_deleted_ids() {
+        let conn = memory_db();
+        let owner = create_initial_account(&conn, &account("清理子事项用户")).unwrap();
+        let parent = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "每周复盘",
+                Some("2026-12-11"),
+                None,
+                r#"{"kind":"weekly"}"#,
+                None,
+            ),
+        )
+        .unwrap();
+        let first = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "子项一",
+                None,
+                None,
+                r#"{"kind":"none"}"#,
+                Some(parent.id.clone()),
+            ),
+        )
+        .unwrap();
+        let second = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "子项二",
+                None,
+                None,
+                r#"{"kind":"none"}"#,
+                Some(parent.id.clone()),
+            ),
+        )
+        .unwrap();
+        let sync = |date: &str, children: Vec<TaskChildInput>, deleted_ids: Vec<String>| {
+            sync_task_children(
+                &conn,
+                &owner.id,
+                TaskChildrenInput {
+                    parent_task_id: parent.id.clone(),
+                    children,
+                    deleted_ids,
+                    occurrence_date: Some(date.to_string()),
+                },
+            )
+        };
+        sync(
+            "2026-12-11",
+            vec![TaskChildInput {
+                id: Some(first.id.clone()),
+                sort_order: 0,
+                title: first.title.clone(),
+                status: "done".to_string(),
+            }],
+            vec![],
+        )
+        .unwrap();
+        sync(
+            "2026-12-18",
+            vec![TaskChildInput {
+                id: Some(first.id.clone()),
+                sort_order: 0,
+                title: first.title.clone(),
+                status: "done".to_string(),
+            }],
+            vec![],
+        )
+        .unwrap();
+        // 恢复待办清空当前出现的完成态
+        sync(
+            "2026-12-11",
+            vec![TaskChildInput {
+                id: Some(first.id.clone()),
+                sort_order: 0,
+                title: first.title.clone(),
+                status: "todo".to_string(),
+            }],
+            vec![],
+        )
+        .unwrap();
+        let base = list_task_children(&conn, &owner.id, &parent.id, Some("2026-12-11")).unwrap();
+        assert!(base.iter().all(|child| child.status == "todo"));
+        let next = list_task_children(&conn, &owner.id, &parent.id, Some("2026-12-18")).unwrap();
+        assert_eq!(
+            next.iter()
+                .find(|child| child.id == first.id)
+                .unwrap()
+                .status,
+            "done"
+        );
+        // 删除子项后，所有出现里的残留 id 都被清理
+        sync(
+            "2026-12-18",
+            vec![TaskChildInput {
+                id: Some(first.id.clone()),
+                sort_order: 0,
+                title: first.title.clone(),
+                status: "done".to_string(),
+            }],
+            vec![second.id.clone()],
+        )
+        .unwrap();
+        assert!(get_task(&conn, &owner.id, &second.id).unwrap().is_none());
+        let parent = get_task(&conn, &owner.id, &parent.id).unwrap().unwrap();
+        let overrides: serde_json::Value =
+            serde_json::from_str(&parent.occurrence_overrides).unwrap();
+        for entry in overrides.as_object().unwrap().values() {
+            let ids = entry.get("childDoneIds").and_then(|value| value.as_array());
+            if let Some(ids) = ids {
+                assert!(!ids.iter().any(|id| id == &serde_json::json!(second.id)));
+            }
+        }
+    }
+
+    #[test]
+    fn occurrence_child_status_requires_repeating_parent_and_valid_ids() {
+        let conn = memory_db();
+        let owner = create_initial_account(&conn, &account("校验子事项用户")).unwrap();
+        let plain = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "普通事项",
+                Some("2026-12-11"),
+                None,
+                r#"{"kind":"none"}"#,
+                None,
+            ),
+        )
+        .unwrap();
+        let child = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "子项",
+                None,
+                None,
+                r#"{"kind":"none"}"#,
+                Some(plain.id.clone()),
+            ),
+        )
+        .unwrap();
+        assert!(sync_task_children(
+            &conn,
+            &owner.id,
+            TaskChildrenInput {
+                parent_task_id: plain.id.clone(),
+                children: vec![TaskChildInput {
+                    id: Some(child.id.clone()),
+                    sort_order: 0,
+                    title: child.title.clone(),
+                    status: "done".to_string(),
+                }],
+                deleted_ids: vec![],
+                occurrence_date: Some("2026-12-11".to_string()),
+            },
+        )
+        .is_err());
+
+        let mut input = task_input(
+            "每周事项",
+            Some("2026-12-11"),
+            None,
+            r#"{"kind":"weekly"}"#,
+            None,
+        );
+        input.occurrence_overrides = r#"{"2026-12-11":{"childDoneIds":"bad"}}"#.to_string();
+        assert!(save_task(&conn, &owner.id, input).is_err());
+        let mut input = task_input(
+            "每周事项",
+            Some("2026-12-11"),
+            None,
+            r#"{"kind":"weekly"}"#,
+            None,
+        );
+        input.occurrence_overrides = r#"{"2026-12-11":{"childDoneIds":[1]}}"#.to_string();
+        assert!(save_task(&conn, &owner.id, input).is_err());
+        let mut input = task_input(
+            "每周事项",
+            Some("2026-12-11"),
+            None,
+            r#"{"kind":"weekly"}"#,
+            None,
+        );
+        input.occurrence_overrides = r#"{"2026-12-11":{"childDoneIds":["a","a","b"]}}"#.to_string();
+        let saved = save_task(&conn, &owner.id, input).unwrap();
+        let overrides: serde_json::Value =
+            serde_json::from_str(&saved.occurrence_overrides).unwrap();
+        assert_eq!(
+            overrides["2026-12-11"]["childDoneIds"],
+            serde_json::json!(["a", "b"])
+        );
+    }
+
+    #[test]
+    fn v13_migration_moves_global_child_completion_to_base_occurrence() {
+        let conn = memory_db();
+        let owner = create_initial_account(&conn, &account("子项迁移用户")).unwrap();
+        let parent = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "每周周报",
+                Some("2026-12-11"),
+                None,
+                r#"{"kind":"weekly"}"#,
+                None,
+            ),
+        )
+        .unwrap();
+        let first = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "工时",
+                None,
+                None,
+                r#"{"kind":"none"}"#,
+                Some(parent.id.clone()),
+            ),
+        )
+        .unwrap();
+        let second = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "WPS在线周报",
+                None,
+                None,
+                r#"{"kind":"none"}"#,
+                Some(parent.id.clone()),
+            ),
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE tasks SET status = 'done', completed_at = 123 WHERE id = ?1",
+            [&first.id],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE tasks SET occurrence_overrides = ?1 WHERE id = ?2",
+            params![r#"{"2026-12-11":{"notes":"existing"}}"#, parent.id],
+        )
+        .unwrap();
+
+        migrate_to_v13(&conn).unwrap();
+        migrate_to_v13(&conn).unwrap();
+        let migrated = get_task(&conn, &owner.id, &parent.id).unwrap().unwrap();
+        let overrides: serde_json::Value =
+            serde_json::from_str(&migrated.occurrence_overrides).unwrap();
+        assert_eq!(overrides["2026-12-11"]["notes"], "existing");
+        assert_eq!(
+            overrides["2026-12-11"]["childDoneIds"],
+            serde_json::json!([first.id.clone()])
+        );
+        assert!(!overrides["2026-12-11"]["childDoneIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|id| id == &serde_json::json!(second.id)));
+        assert_eq!(
+            get_task(&conn, &owner.id, &first.id)
+                .unwrap()
+                .unwrap()
+                .status,
+            "done"
+        );
+        let base = list_task_children(&conn, &owner.id, &parent.id, Some("2026-12-11")).unwrap();
+        assert_eq!(
+            base.iter()
+                .find(|child| child.id == first.id)
+                .unwrap()
+                .status,
+            "done"
+        );
+        let next = list_task_children(&conn, &owner.id, &parent.id, Some("2026-12-18")).unwrap();
+        assert!(next.iter().all(|child| child.status == "todo"));
     }
 
     #[test]

@@ -189,6 +189,8 @@ pub struct TaskChildrenInput {
     pub parent_task_id: String,
     pub children: Vec<TaskChildInput>,
     pub deleted_ids: Vec<String>,
+    #[serde(default)]
+    pub occurrence_date: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
