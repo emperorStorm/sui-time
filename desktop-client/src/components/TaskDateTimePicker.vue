@@ -39,11 +39,11 @@
           <strong>{{ field.label }}</strong>
           <div class="time-wheel-value">{{ timeValue(field.key) }}</div>
           <div class="time-wheels">
-            <div class="time-wheel" aria-label="小时">
+            <div class="time-wheel" aria-label="小时" :ref="el => setWheelRef(field.key, 'hour', el)">
               <button v-for="hour in hours" :key="hour" :class="{ selected: selectedHour(field.key) === hour }" type="button" @click="setTimePart(field.key, 'hour', hour)">{{ hour }}</button>
             </div>
             <span>:</span>
-            <div class="time-wheel" aria-label="分钟">
+            <div class="time-wheel" aria-label="分钟" :ref="el => setWheelRef(field.key, 'minute', el)">
               <button v-for="minute in minutes" :key="minute" :class="{ selected: selectedMinute(field.key) === minute }" type="button" @click="setTimePart(field.key, 'minute', minute)">{{ minute }}</button>
             </div>
           </div>
@@ -62,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
 import type { ScheduleKind } from '../types'
 
@@ -155,6 +155,30 @@ function setTimePart(key: TimeField['key'], part: 'hour' | 'minute', value: stri
   draft[key] = part === 'hour' ? `${value}:${current.slice(3, 5)}` : `${current.slice(0, 2)}:${value}`
   error.value = ''
 }
+
+const wheelRefs = new Map<string, HTMLElement>()
+function setWheelRef(field: TimeField['key'], part: 'hour' | 'minute', el: unknown) {
+  const key = `${field}:${part}`
+  if (el instanceof HTMLElement) wheelRefs.set(key, el)
+  else wheelRefs.delete(key)
+}
+
+function centerWheel(wheel?: HTMLElement) {
+  const selected = wheel?.querySelector<HTMLElement>('button.selected')
+  if (!wheel || !selected) return
+  const offset = selected.getBoundingClientRect().top - wheel.getBoundingClientRect().top - wheel.clientTop + wheel.scrollTop
+  wheel.scrollTop = offset - (wheel.clientHeight - selected.offsetHeight) / 2
+}
+
+function centerWheels() {
+  for (const field of timeFields.value) {
+    centerWheel(wheelRefs.get(`${field.key}:hour`))
+    centerWheel(wheelRefs.get(`${field.key}:minute`))
+  }
+}
+
+onMounted(centerWheels)
+watch([() => draft.scheduleKind, () => draft.plannedTime, () => draft.plannedEndTime], () => { void nextTick(centerWheels) })
 
 function clear() {
   Object.assign(draft, { plannedDate: null, plannedTime: null, plannedEndTime: null, scheduleKind: 'all_day' })
