@@ -34,7 +34,7 @@ use crate::sync_repo::{
 const ACTIVE_USER_KEY: &str = "active_user_id";
 const LAST_TASK_CATEGORY_KEY_PREFIX: &str = "last_task_category:";
 const LAST_TASK_PRIORITY_KEY_PREFIX: &str = "last_task_priority:";
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
 const BACKUP_MAGIC: &[u8] = b"SUITIME-BACKUP-1";
 const BACKUP_SALT_LENGTH: usize = 16;
 const BACKUP_NONCE_LENGTH: usize = 12;
@@ -145,6 +145,9 @@ pub fn initialize(conn: &Connection) -> Result<(), String> {
     }
     if version < 13 {
         migrate_to_v13(conn)?;
+    }
+    if version < 14 {
+        migrate_to_v14(conn)?;
     }
     Ok(())
 }
@@ -628,6 +631,44 @@ fn migrate_to_v13(conn: &Connection) -> Result<(), String> {
     transaction.commit().map_err(|error| error.to_string())
 }
 
+fn migrate_to_v14(conn: &Connection) -> Result<(), String> {
+    let transaction = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    if !column_exists(&transaction, "tasks", "progress")? {
+        transaction
+            .execute_batch(
+                "ALTER TABLE tasks ADD COLUMN progress INTEGER NOT NULL DEFAULT 0 CHECK(progress BETWEEN 0 AND 100);",
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute_batch(
+                "UPDATE tasks SET progress = 100 WHERE deleted_at IS NULL AND status = 'done';",
+            )
+            .map_err(|error| error.to_string())?;
+        // 旧数据中的非重复父事项按已完成子事项回填；待完成父事项最高回填 99，避免未完成即显示满格。
+        transaction
+            .execute_batch(
+                "UPDATE tasks SET progress = (
+                    SELECT CAST(MIN(99, ROUND(100.0 * COUNT(CASE WHEN child.status = 'done' THEN 1 END) / COUNT(*))) AS INTEGER)
+                    FROM tasks child
+                    WHERE child.parent_task_id = tasks.id AND child.deleted_at IS NULL
+                 )
+                 WHERE deleted_at IS NULL
+                   AND status = 'todo'
+                   AND parent_task_id IS NULL
+                   AND json_valid(repeat_rule) = 1
+                   AND COALESCE(json_extract(repeat_rule, '$.kind'), 'none') = 'none'
+                   AND EXISTS (SELECT 1 FROM tasks child WHERE child.parent_task_id = tasks.id AND child.deleted_at IS NULL);",
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    transaction
+        .execute_batch("PRAGMA user_version = 14;")
+        .map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())
+}
+
 fn table_exists(conn: &Connection, table: &str) -> Result<bool, String> {
     conn.query_row(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -1065,7 +1106,7 @@ pub fn delete_category(conn: &Connection, owner_id: &str, category_id: &str) -> 
 
 pub fn list_tasks(conn: &Connection, owner_id: &str) -> Result<Vec<Task>, String> {
     let mut statement = conn.prepare(
-        "SELECT tasks.id, tasks.title, tasks.category_id, categories.name, categories.color, categories.icon, tasks.planned_date, tasks.planned_time, tasks.planned_end_time, tasks.schedule_kind, tasks.priority, tasks.repeat_rule, tasks.occurrence_overrides, tasks.reminder_offsets, tasks.sort_order, tasks.parent_task_id, tasks.status, tasks.notes, tasks.created_at, tasks.completed_at, tasks.updated_at, tasks.failure_reason
+        "SELECT tasks.id, tasks.title, tasks.category_id, categories.name, categories.color, categories.icon, tasks.planned_date, tasks.planned_time, tasks.planned_end_time, tasks.schedule_kind, tasks.priority, tasks.repeat_rule, tasks.occurrence_overrides, tasks.reminder_offsets, tasks.sort_order, tasks.parent_task_id, tasks.status, tasks.notes, tasks.created_at, tasks.completed_at, tasks.updated_at, tasks.failure_reason, tasks.progress
          FROM tasks LEFT JOIN categories ON categories.id = tasks.category_id AND categories.owner_id = tasks.owner_id AND categories.deleted_at IS NULL
          WHERE tasks.owner_id = ?1 AND tasks.deleted_at IS NULL
          ORDER BY CASE WHEN tasks.planned_date IS NULL THEN 1 ELSE 0 END, tasks.planned_date, tasks.planned_time, tasks.created_at DESC",
@@ -1104,7 +1145,7 @@ pub fn list_task_children(
     }
     let mut statement = conn
         .prepare(
-            "SELECT tasks.id, tasks.title, tasks.category_id, categories.name, categories.color, categories.icon, tasks.planned_date, tasks.planned_time, tasks.planned_end_time, tasks.schedule_kind, tasks.priority, tasks.repeat_rule, tasks.occurrence_overrides, tasks.reminder_offsets, tasks.sort_order, tasks.parent_task_id, tasks.status, tasks.notes, tasks.created_at, tasks.completed_at, tasks.updated_at, tasks.failure_reason
+            "SELECT tasks.id, tasks.title, tasks.category_id, categories.name, categories.color, categories.icon, tasks.planned_date, tasks.planned_time, tasks.planned_end_time, tasks.schedule_kind, tasks.priority, tasks.repeat_rule, tasks.occurrence_overrides, tasks.reminder_offsets, tasks.sort_order, tasks.parent_task_id, tasks.status, tasks.notes, tasks.created_at, tasks.completed_at, tasks.updated_at, tasks.failure_reason, tasks.progress
              FROM tasks LEFT JOIN categories ON categories.id = tasks.category_id AND categories.owner_id = tasks.owner_id AND categories.deleted_at IS NULL
              WHERE tasks.owner_id = ?1 AND tasks.deleted_at IS NULL AND tasks.parent_task_id = ?2
              ORDER BY tasks.sort_order, tasks.created_at, tasks.id",
@@ -1190,7 +1231,7 @@ pub fn save_task(conn: &Connection, owner_id: &str, input: TaskInput) -> Result<
     let changed = write_tasks(conn, owner_id,
         "INSERT INTO tasks (id, owner_id, title, category_id, planned_date, planned_time, planned_end_time, schedule_kind, priority, repeat_rule, occurrence_overrides, reminder_offsets, parent_task_id, status, failure_reason, notes, created_at, completed_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'todo', NULL, ?14, ?15, NULL, ?15)
-         ON CONFLICT(id) DO UPDATE SET title = excluded.title, category_id = excluded.category_id, planned_date = excluded.planned_date, planned_time = excluded.planned_time, planned_end_time = excluded.planned_end_time, schedule_kind = excluded.schedule_kind, priority = excluded.priority, repeat_rule = excluded.repeat_rule, occurrence_overrides = excluded.occurrence_overrides, reminder_offsets = excluded.reminder_offsets, parent_task_id = excluded.parent_task_id, status = CASE WHEN json_valid(excluded.repeat_rule) = 1 AND COALESCE(json_extract(excluded.repeat_rule, '$.kind'), 'none') <> 'none' THEN 'todo' ELSE tasks.status END, failure_reason = CASE WHEN json_valid(excluded.repeat_rule) = 1 AND COALESCE(json_extract(excluded.repeat_rule, '$.kind'), 'none') <> 'none' THEN NULL WHEN tasks.status = 'failed' THEN ?16 ELSE NULL END, completed_at = CASE WHEN json_valid(excluded.repeat_rule) = 1 AND COALESCE(json_extract(excluded.repeat_rule, '$.kind'), 'none') <> 'none' THEN NULL ELSE tasks.completed_at END, notes = excluded.notes, updated_at = excluded.updated_at WHERE tasks.owner_id = excluded.owner_id AND tasks.deleted_at IS NULL",
+         ON CONFLICT(id) DO UPDATE SET title = excluded.title, category_id = excluded.category_id, planned_date = excluded.planned_date, planned_time = excluded.planned_time, planned_end_time = excluded.planned_end_time, schedule_kind = excluded.schedule_kind, priority = excluded.priority, repeat_rule = excluded.repeat_rule, occurrence_overrides = excluded.occurrence_overrides, reminder_offsets = excluded.reminder_offsets, parent_task_id = excluded.parent_task_id, status = CASE WHEN json_valid(excluded.repeat_rule) = 1 AND COALESCE(json_extract(excluded.repeat_rule, '$.kind'), 'none') <> 'none' THEN 'todo' ELSE tasks.status END, failure_reason = CASE WHEN json_valid(excluded.repeat_rule) = 1 AND COALESCE(json_extract(excluded.repeat_rule, '$.kind'), 'none') <> 'none' THEN NULL WHEN tasks.status = 'failed' THEN ?16 ELSE NULL END, completed_at = CASE WHEN json_valid(excluded.repeat_rule) = 1 AND COALESCE(json_extract(excluded.repeat_rule, '$.kind'), 'none') <> 'none' THEN NULL ELSE tasks.completed_at END, progress = CASE WHEN json_valid(excluded.repeat_rule) = 1 AND COALESCE(json_extract(excluded.repeat_rule, '$.kind'), 'none') <> 'none' THEN 0 ELSE tasks.progress END, notes = excluded.notes, updated_at = excluded.updated_at WHERE tasks.owner_id = excluded.owner_id AND tasks.deleted_at IS NULL",
         params![id, owner_id, title, category_id, input.planned_date, input.planned_time, input.planned_end_time, input.schedule_kind, input.priority, input.repeat_rule, occurrence_overrides, serde_json::to_string(&input.reminder_offsets).map_err(|error| error.to_string())?, input.parent_task_id, input.notes.trim(), now, failure_reason], now,
     )?;
     if changed == 0 {
@@ -1362,10 +1403,37 @@ fn write_occurrence_child_status(
     if !entry.is_object() {
         *entry = serde_json::json!({});
     }
-    entry
-        .as_object_mut()
-        .unwrap()
-        .insert("childDoneIds".to_string(), serde_json::json!(done_ids));
+    let child_total: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE owner_id = ?1 AND parent_task_id = ?2 AND deleted_at IS NULL",
+            params![owner_id, parent.id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    let done_count = done_ids.len() as i64;
+    let progress = if child_total == 0 {
+        0
+    } else if done_count >= child_total {
+        100
+    } else {
+        ((done_count as f64 / child_total as f64) * 100.0)
+            .round()
+            .min(99.0) as i64
+    };
+    let entry = entry.as_object_mut().unwrap();
+    entry.insert("childDoneIds".to_string(), serde_json::json!(done_ids));
+    entry.insert("progress".to_string(), serde_json::json!(progress));
+    if entry.get("status").and_then(serde_json::Value::as_str) != Some("failed") {
+        entry.insert(
+            "status".to_string(),
+            serde_json::json!(if child_total > 0 && done_count >= child_total {
+                "done"
+            } else {
+                "todo"
+            }),
+        );
+        entry.insert("failureReason".to_string(), serde_json::Value::Null);
+    }
     let merged = normalize_occurrence_overrides(&serde_json::Value::Object(overrides).to_string())?;
     write_tasks(
         conn,
@@ -1400,19 +1468,22 @@ fn sync_parent_status_from_children(
     if child_count == 0 {
         return Ok(());
     }
-    if unfinished_count == 0 {
-        if parent.status != "done" {
-            write_tasks(conn, owner_id,
-                "UPDATE tasks SET status = 'done', failure_reason = NULL, completed_at = ?1, updated_at = ?1 WHERE id = ?2 AND owner_id = ?3 AND deleted_at IS NULL",
-                params![now, parent.id, owner_id], now,
-            )?;
-        }
-    } else if parent.status == "done" {
-        write_tasks(conn, owner_id,
-            "UPDATE tasks SET status = 'todo', failure_reason = NULL, completed_at = NULL, updated_at = ?1 WHERE id = ?2 AND owner_id = ?3 AND deleted_at IS NULL",
-            params![now, parent.id, owner_id], now,
-        )?;
-    }
+    let progress = if unfinished_count == 0 {
+        100
+    } else {
+        (((child_count - unfinished_count) as f64 / child_count as f64) * 100.0)
+            .round()
+            .min(99.0) as i64
+    };
+    write_tasks(conn, owner_id,
+        "UPDATE tasks SET progress = ?1,
+            status = CASE WHEN ?1 >= 100 THEN 'done' WHEN status = 'done' THEN 'todo' ELSE status END,
+            failure_reason = CASE WHEN ?1 >= 100 OR status = 'done' THEN NULL ELSE failure_reason END,
+            completed_at = CASE WHEN ?1 >= 100 THEN ?2 WHEN status = 'done' THEN NULL ELSE completed_at END,
+            updated_at = ?2
+         WHERE id = ?3 AND owner_id = ?4 AND deleted_at IS NULL",
+        params![progress, now, parent.id, owner_id], now,
+    )?;
     Ok(())
 }
 
@@ -1502,15 +1573,57 @@ pub fn set_task_status(
     };
     let now = now_millis();
     write_tasks(&transaction, owner_id,
-        "UPDATE tasks SET status = ?1, failure_reason = ?2, completed_at = ?3, updated_at = ?4 WHERE id = ?5 AND owner_id = ?6 AND deleted_at IS NULL",
+        "UPDATE tasks SET status = ?1, failure_reason = ?2, completed_at = ?3, progress = CASE WHEN ?1 = 'done' THEN 100 WHEN ?1 = 'todo' AND status = 'done' THEN 0 ELSE progress END, updated_at = ?4 WHERE id = ?5 AND owner_id = ?6 AND deleted_at IS NULL",
         params![status, reason, if status == "done" { Some(now) } else { None }, now, task_id, owner_id], now,
     )?;
     if status == "todo" && current.status == "done" {
         write_tasks(&transaction, owner_id,
-                "UPDATE tasks SET status = 'todo', failure_reason = NULL, completed_at = NULL, updated_at = ?1 WHERE owner_id = ?2 AND parent_task_id = ?3 AND deleted_at IS NULL",
+                "UPDATE tasks SET status = 'todo', failure_reason = NULL, completed_at = NULL, progress = 0, updated_at = ?1 WHERE owner_id = ?2 AND parent_task_id = ?3 AND deleted_at IS NULL",
                 params![now, owner_id, task_id], now,
             )?;
     }
+    transaction.commit().map_err(|error| error.to_string())?;
+    get_task(conn, owner_id, task_id)?.ok_or_else(|| "事项修改失败".to_string())
+}
+
+pub fn set_task_progress(
+    conn: &Connection,
+    owner_id: &str,
+    task_id: &str,
+    progress: i64,
+) -> Result<Task, String> {
+    if !(0..100).contains(&progress) {
+        return Err("进度需为 0 至 99，完成事项请使用完成操作".to_string());
+    }
+    let transaction = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let current = get_task(&transaction, owner_id, task_id)?
+        .ok_or_else(|| "事项不存在或无权修改".to_string())?;
+    if current.parent_task_id.is_some() {
+        return Err("子事项不支持设置进度".to_string());
+    }
+    if !is_non_repeating_task(&current) {
+        return Err("重复事项请按单次出现设置进度".to_string());
+    }
+    if current.status != "todo" {
+        return Err("请在恢复为待完成后调整进度".to_string());
+    }
+    let child_count: i64 = transaction
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE owner_id = ?1 AND parent_task_id = ?2 AND deleted_at IS NULL",
+            params![owner_id, task_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if child_count > 0 {
+        return Err("有子事项时进度由子事项完成数自动计算".to_string());
+    }
+    let now = now_millis();
+    write_tasks(&transaction, owner_id,
+        "UPDATE tasks SET progress = ?1, updated_at = ?2 WHERE id = ?3 AND owner_id = ?4 AND deleted_at IS NULL",
+        params![progress, now, task_id, owner_id], now,
+    )?;
     transaction.commit().map_err(|error| error.to_string())?;
     get_task(conn, owner_id, task_id)?.ok_or_else(|| "事项修改失败".to_string())
 }
@@ -1548,11 +1661,11 @@ pub fn complete_task_with_children(
 
     let now = now_millis();
     write_tasks(&transaction, owner_id,
-            "UPDATE tasks SET status = 'done', failure_reason = NULL, completed_at = ?1, updated_at = ?1 WHERE owner_id = ?2 AND parent_task_id = ?3 AND status != 'done' AND deleted_at IS NULL",
+            "UPDATE tasks SET status = 'done', failure_reason = NULL, completed_at = ?1, progress = 100, updated_at = ?1 WHERE owner_id = ?2 AND parent_task_id = ?3 AND status != 'done' AND deleted_at IS NULL",
             params![now, owner_id, task_id], now,
         )?;
     write_tasks(&transaction, owner_id,
-            "UPDATE tasks SET status = 'done', failure_reason = NULL, completed_at = ?1, updated_at = ?1 WHERE id = ?2 AND owner_id = ?3 AND deleted_at IS NULL",
+            "UPDATE tasks SET status = 'done', failure_reason = NULL, completed_at = ?1, progress = 100, updated_at = ?1 WHERE id = ?2 AND owner_id = ?3 AND deleted_at IS NULL",
             params![now, task_id, owner_id], now,
         )?;
     transaction.commit().map_err(|error| error.to_string())?;
@@ -1585,7 +1698,7 @@ pub fn reschedule_task(
 
 fn get_task(conn: &Connection, owner_id: &str, task_id: &str) -> Result<Option<Task>, String> {
     conn.query_row(
-        "SELECT tasks.id, tasks.title, tasks.category_id, categories.name, categories.color, categories.icon, tasks.planned_date, tasks.planned_time, tasks.planned_end_time, tasks.schedule_kind, tasks.priority, tasks.repeat_rule, tasks.occurrence_overrides, tasks.reminder_offsets, tasks.sort_order, tasks.parent_task_id, tasks.status, tasks.notes, tasks.created_at, tasks.completed_at, tasks.updated_at, tasks.failure_reason
+        "SELECT tasks.id, tasks.title, tasks.category_id, categories.name, categories.color, categories.icon, tasks.planned_date, tasks.planned_time, tasks.planned_end_time, tasks.schedule_kind, tasks.priority, tasks.repeat_rule, tasks.occurrence_overrides, tasks.reminder_offsets, tasks.sort_order, tasks.parent_task_id, tasks.status, tasks.notes, tasks.created_at, tasks.completed_at, tasks.updated_at, tasks.failure_reason, tasks.progress
          FROM tasks LEFT JOIN categories ON categories.id = tasks.category_id AND categories.owner_id = tasks.owner_id AND categories.deleted_at IS NULL WHERE tasks.id = ?1 AND tasks.owner_id = ?2 AND tasks.deleted_at IS NULL",
         params![task_id, owner_id], task_from_row,
     ).optional().map_err(|error| error.to_string())
@@ -1615,6 +1728,7 @@ fn task_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         completed_at: row.get(19)?,
         updated_at: row.get(20)?,
         failure_reason: row.get(21)?,
+        progress: row.get(22)?,
     })
 }
 
@@ -1663,6 +1777,11 @@ fn normalize_occurrence_overrides(value: &str) -> Result<String, String> {
                     .map(serde_json::Value::String)
                     .unwrap_or(serde_json::Value::Null),
             );
+        }
+        if let Some(value) = override_item.get("progress") {
+            if value.as_u64().is_none_or(|progress| progress > 100) {
+                return Err("重复事项实例进度无效".to_string());
+            }
         }
         if let Some(value) = override_item.get_mut("childDoneIds") {
             let array = value
@@ -2311,7 +2430,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            13
+            14
         );
     }
 
@@ -4133,6 +4252,233 @@ mod tests {
         );
         let next = list_task_children(&conn, &owner.id, &parent.id, Some("2026-12-18")).unwrap();
         assert!(next.iter().all(|child| child.status == "todo"));
+    }
+
+    #[test]
+    fn v14_migration_backfills_progress() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn).unwrap();
+        conn.execute_batch("ALTER TABLE tasks DROP COLUMN progress; PRAGMA user_version = 13;")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO users(id,username,password_hash,created_at) VALUES('one','甲','unused',0)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks (id, owner_id, title, status, repeat_rule, created_at, updated_at) VALUES
+               ('parent','one','父事项','todo','{\"kind\":\"none\"}',1,1),
+               ('child-done','one','已完成子项','done','{\"kind\":\"none\"}',1,1),
+               ('child-todo','one','未完成子项','todo','{\"kind\":\"none\"}',1,1),
+               ('done','one','已完成','done','{\"kind\":\"none\"}',1,1),
+               ('leaf','one','未开始','todo','{\"kind\":\"none\"}',1,1);
+             UPDATE tasks SET parent_task_id = 'parent' WHERE id IN ('child-done','child-todo');",
+        )
+        .unwrap();
+
+        initialize(&conn).unwrap();
+
+        assert_eq!(
+            get_task(&conn, "one", "parent").unwrap().unwrap().progress,
+            50
+        );
+        assert_eq!(
+            get_task(&conn, "one", "done").unwrap().unwrap().progress,
+            100
+        );
+        assert_eq!(get_task(&conn, "one", "leaf").unwrap().unwrap().progress, 0);
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+    }
+
+    #[test]
+    fn task_progress_follows_manual_and_completion_rules() {
+        let conn = memory_db();
+        conn.execute(
+            "INSERT INTO users(id,username,password_hash,created_at) VALUES('one','甲','unused',0)",
+            [],
+        )
+        .unwrap();
+        let task = save_task(
+            &conn,
+            "one",
+            task_input("写方案", None, None, r#"{"kind":"none"}"#, None),
+        )
+        .unwrap();
+        assert_eq!(task.progress, 0);
+
+        let manual = set_task_progress(&conn, "one", &task.id, 40).unwrap();
+        assert_eq!(manual.progress, 40);
+        assert_eq!(manual.status, "todo");
+        assert!(set_task_progress(&conn, "one", &task.id, 100).is_err());
+
+        let done = set_task_status(&conn, "one", &task.id, "done", None).unwrap();
+        assert_eq!(done.progress, 100);
+        let reopened = set_task_status(&conn, "one", &task.id, "todo", None).unwrap();
+        assert_eq!(reopened.progress, 0);
+
+        set_task_progress(&conn, "one", &task.id, 30).unwrap();
+        let failed = set_task_status(&conn, "one", &task.id, "failed", Some("卡住")).unwrap();
+        assert_eq!(failed.progress, 30);
+        let restored = set_task_status(&conn, "one", &task.id, "todo", None).unwrap();
+        assert_eq!(restored.progress, 30);
+    }
+
+    #[test]
+    fn child_changes_update_parent_and_occurrence_progress() {
+        let conn = memory_db();
+        let owner = create_initial_account(&conn, &account("进度用户")).unwrap();
+        let parent = save_task(
+            &conn,
+            &owner.id,
+            task_input("父事项", None, None, r#"{"kind":"none"}"#, None),
+        )
+        .unwrap();
+        let children = sync_task_children(
+            &conn,
+            &owner.id,
+            TaskChildrenInput {
+                parent_task_id: parent.id.clone(),
+                children: vec![
+                    TaskChildInput {
+                        id: None,
+                        title: "子一".to_string(),
+                        status: "done".to_string(),
+                        sort_order: 0,
+                    },
+                    TaskChildInput {
+                        id: None,
+                        title: "子二".to_string(),
+                        status: "todo".to_string(),
+                        sort_order: 1,
+                    },
+                ],
+                deleted_ids: vec![],
+                occurrence_date: None,
+            },
+        )
+        .unwrap();
+        let halfway = get_task(&conn, &owner.id, &parent.id).unwrap().unwrap();
+        assert_eq!(halfway.progress, 50);
+        assert_eq!(halfway.status, "todo");
+        assert!(set_task_progress(&conn, &owner.id, &parent.id, 70).is_err());
+
+        sync_task_children(
+            &conn,
+            &owner.id,
+            TaskChildrenInput {
+                parent_task_id: parent.id.clone(),
+                children: children
+                    .iter()
+                    .map(|child| TaskChildInput {
+                        id: Some(child.id.clone()),
+                        title: child.title.clone(),
+                        status: "done".to_string(),
+                        sort_order: child.sort_order,
+                    })
+                    .collect(),
+                deleted_ids: vec![],
+                occurrence_date: None,
+            },
+        )
+        .unwrap();
+        let completed = get_task(&conn, &owner.id, &parent.id).unwrap().unwrap();
+        assert_eq!(completed.progress, 100);
+        assert_eq!(completed.status, "done");
+
+        let repeating = save_task(
+            &conn,
+            &owner.id,
+            task_input(
+                "每周复盘",
+                Some("2026-12-11"),
+                None,
+                r#"{"kind":"weekly"}"#,
+                None,
+            ),
+        )
+        .unwrap();
+        let occurrence_children = sync_task_children(
+            &conn,
+            &owner.id,
+            TaskChildrenInput {
+                parent_task_id: repeating.id.clone(),
+                children: vec![
+                    TaskChildInput {
+                        id: None,
+                        title: "回顾".to_string(),
+                        status: "todo".to_string(),
+                        sort_order: 0,
+                    },
+                    TaskChildInput {
+                        id: None,
+                        title: "计划".to_string(),
+                        status: "todo".to_string(),
+                        sort_order: 1,
+                    },
+                ],
+                deleted_ids: vec![],
+                occurrence_date: Some("2026-12-11".to_string()),
+            },
+        )
+        .unwrap();
+        sync_task_children(
+            &conn,
+            &owner.id,
+            TaskChildrenInput {
+                parent_task_id: repeating.id.clone(),
+                children: occurrence_children
+                    .iter()
+                    .map(|child| TaskChildInput {
+                        id: Some(child.id.clone()),
+                        title: child.title.clone(),
+                        status: if child.sort_order == 0 {
+                            "done"
+                        } else {
+                            "todo"
+                        }
+                        .to_string(),
+                        sort_order: child.sort_order,
+                    })
+                    .collect(),
+                deleted_ids: vec![],
+                occurrence_date: Some("2026-12-11".to_string()),
+            },
+        )
+        .unwrap();
+        let occurrence = get_task(&conn, &owner.id, &repeating.id).unwrap().unwrap();
+        let overrides: serde_json::Value =
+            serde_json::from_str(&occurrence.occurrence_overrides).unwrap();
+        assert_eq!(overrides["2026-12-11"]["progress"], 50);
+        assert_eq!(overrides["2026-12-11"]["status"], "todo");
+
+        sync_task_children(
+            &conn,
+            &owner.id,
+            TaskChildrenInput {
+                parent_task_id: repeating.id.clone(),
+                children: occurrence_children
+                    .iter()
+                    .map(|child| TaskChildInput {
+                        id: Some(child.id.clone()),
+                        title: child.title.clone(),
+                        status: "done".to_string(),
+                        sort_order: child.sort_order,
+                    })
+                    .collect(),
+                deleted_ids: vec![],
+                occurrence_date: Some("2026-12-11".to_string()),
+            },
+        )
+        .unwrap();
+        let completed_occurrence = get_task(&conn, &owner.id, &repeating.id).unwrap().unwrap();
+        let completed_overrides: serde_json::Value =
+            serde_json::from_str(&completed_occurrence.occurrence_overrides).unwrap();
+        assert_eq!(completed_overrides["2026-12-11"]["progress"], 100);
+        assert_eq!(completed_overrides["2026-12-11"]["status"], "done");
     }
 
     #[test]

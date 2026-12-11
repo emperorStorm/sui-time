@@ -321,7 +321,7 @@ fn read_task_change(
         .query_row(
             "SELECT title, category_id, planned_date, planned_time, planned_end_time, schedule_kind,
                     priority, repeat_rule, occurrence_overrides, reminder_offsets, sort_order,
-                    parent_task_id, status, failure_reason, notes, created_at, completed_at, updated_at, deleted_at, device_id
+                    parent_task_id, status, failure_reason, notes, created_at, completed_at, updated_at, deleted_at, device_id, progress
              FROM tasks WHERE owner_id = ?1 AND id = ?2",
             params![owner, id],
             |row| {
@@ -351,6 +351,7 @@ fn read_task_change(
                         "notes": row.get::<_, String>(14)?,
                         "createdAt": row.get::<_, i64>(15)?,
                         "completedAt": row.get::<_, Option<i64>>(16)?,
+                        "progress": row.get::<_, i64>(20)?,
                     }),
                 })
             },
@@ -842,11 +843,12 @@ fn apply_task(conn: &Connection, owner: &str, change: &SyncChange) -> Result<boo
         validate_task_reference(conn, owner, "tasks", id)?;
     }
     let offsets = data.get("reminderOffsets").cloned().unwrap_or(json!([]));
+    let progress = int(data, "progress").unwrap_or(0).clamp(0, 100);
     conn.execute(
         "INSERT INTO tasks (id, owner_id, title, category_id, planned_date, planned_time, planned_end_time,
             schedule_kind, priority, repeat_rule, occurrence_overrides, reminder_offsets, sort_order,
-            parent_task_id, status, failure_reason, notes, created_at, completed_at, updated_at, deleted_at, device_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+            parent_task_id, status, progress, failure_reason, notes, created_at, completed_at, updated_at, deleted_at, device_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title, category_id = excluded.category_id,
            planned_date = excluded.planned_date, planned_time = excluded.planned_time,
@@ -855,6 +857,7 @@ fn apply_task(conn: &Connection, owner: &str, change: &SyncChange) -> Result<boo
            occurrence_overrides = excluded.occurrence_overrides,
            reminder_offsets = excluded.reminder_offsets, sort_order = excluded.sort_order,
            parent_task_id = excluded.parent_task_id, status = excluded.status,
+           progress = excluded.progress,
            failure_reason = excluded.failure_reason, notes = excluded.notes,
            completed_at = excluded.completed_at, updated_at = excluded.updated_at,
            deleted_at = excluded.deleted_at, device_id = excluded.device_id
@@ -875,6 +878,7 @@ fn apply_task(conn: &Connection, owner: &str, change: &SyncChange) -> Result<boo
             int(data, "sortOrder").unwrap_or(0),
             parent_task_id,
             text(data, "status").unwrap_or_else(|| "todo".to_string()),
+            progress,
             text(data, "failureReason"),
             text(data, "notes").unwrap_or_default(),
             int(data, "createdAt").unwrap_or(change.updated_at),

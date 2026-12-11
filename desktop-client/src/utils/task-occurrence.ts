@@ -122,6 +122,7 @@ export function tasksForDate(tasks: Task[], date: string) {
         ...directOverride,
         id: repeating ? occurrenceId(item.id, date) : item.id,
         status: repeating ? (directOverride?.status || 'todo') : (directOverride?.status || item.status),
+        progress: Number(directOverride?.progress ?? (repeating ? (directOverride?.status === 'done' ? 100 : 0) : item.progress)),
         plannedDate: date,
       })
     }
@@ -130,7 +131,7 @@ export function tasksForDate(tasks: Task[], date: string) {
       if (result.length) return
       if (sourceDate === date || override.plannedDate !== date) return
       if (!isTerminalOverride(override) && !occursOn(item, sourceDate)) return
-      result.push({ ...item, ...override, id: occurrenceId(item.id, sourceDate), status: override.status || 'todo', plannedDate: date })
+      result.push({ ...item, ...override, id: occurrenceId(item.id, sourceDate), status: override.status || 'todo', progress: Number(override.progress ?? (override.status === 'done' ? 100 : 0)), plannedDate: date })
     })
     return result
   })

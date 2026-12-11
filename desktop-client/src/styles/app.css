@@ -126,7 +126,7 @@ input, textarea, select { outline: none; }
 .week-day header .icon-button { justify-self: end; }
 .week-day.today .week-day-number { color: #2a80e4; }
 .day-task-list { padding: 7px; }
-.schedule-card { display: flex; width: 100%; min-height: 33px; align-items: center; margin-bottom: 5px; padding: 5px 6px; border-radius: 4px; background: var(--task-color); color: #fff; gap: 4px; text-align: left; }
+.schedule-card { display: flex; position: relative; width: 100%; min-height: 33px; align-items: center; margin-bottom: 5px; padding: 5px 6px; border-radius: 4px; background: var(--task-color); color: #fff; gap: 4px; text-align: left; }
 .schedule-card:hover { filter: brightness(.94); }
 .schedule-card > .schedule-task-title { min-width: 0; flex: 1; overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .schedule-card time { flex: 0 0 auto; color: rgba(255, 255, 255, .82); font-size: 10px; white-space: nowrap; }
@@ -153,7 +153,7 @@ input, textarea, select { outline: none; }
 .month-day .icon-button { width: 22px; height: 22px; flex: 0 0 22px; opacity: 0; }
 .month-day:hover .icon-button { opacity: 1; }
 .month-items { display: grid; margin-top: 5px; gap: 3px; }
-.month-item { display: flex; min-width: 0; height: 22px; align-items: center; padding: 0 5px; border-radius: 3px; color: #fff; gap: 4px; overflow: hidden; font-size: 10px; text-align: left; }
+.month-item { display: flex; position: relative; min-width: 0; height: 22px; align-items: center; padding: 0 5px; border-radius: 3px; color: #fff; gap: 4px; overflow: hidden; font-size: 10px; text-align: left; }
 .month-item > .schedule-task-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .month-item .schedule-task-mark { font-size: 10px; }
 .month-item time { flex: 0 0 auto; margin-left: auto; font-size: 9px; white-space: nowrap; }
@@ -164,7 +164,7 @@ input, textarea, select { outline: none; }
 .month-date-actions .more-items { width: auto; min-width: 26px; height: 20px; flex: 0 0 auto; justify-content: center; padding: 0 5px; border-left: 0; }
 .more-items:hover, .more-items:focus-visible { background: #dfeeff; color: #1f6fc8; outline: 0; }
 .month-overflow-popover { position: fixed; z-index: 19; display: grid; max-height: min(320px, calc(100vh - 24px)); padding: 6px; overflow-y: auto; border: 1px solid #dce5ef; border-radius: 6px; background: #fff; box-shadow: 0 16px 34px rgba(30, 50, 75, .2); gap: 3px; scrollbar-gutter: stable; }
-.month-overflow-item { display: flex; width: 100%; min-width: 0; height: 25px; flex: 0 0 auto; align-items: center; padding: 0 7px; overflow: hidden; border-radius: 3px; color: #fff; gap: 4px; font-size: 11px; text-align: left; transition: filter .14s ease, transform .14s ease; }
+.month-overflow-item { display: flex; position: relative; width: 100%; min-width: 0; height: 25px; flex: 0 0 auto; align-items: center; padding: 0 7px; overflow: hidden; border-radius: 3px; color: #fff; gap: 4px; font-size: 11px; text-align: left; transition: filter .14s ease, transform .14s ease; }
 .month-overflow-item:hover, .month-overflow-item:focus-visible { filter: brightness(.94); outline: 2px solid rgba(47, 128, 237, .24); outline-offset: -2px; transform: translateX(1px); }
 .month-overflow-item > .schedule-task-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .month-overflow-item time { flex: 0 0 auto; margin-left: auto; font-size: 9px; white-space: nowrap; }
@@ -420,6 +420,24 @@ body, .app-shell, .workspace, .loading-screen { background: var(--ui-canvas); }
 .subtask-remove { opacity: .72; }
 .subtask-remove:hover { opacity: 1; }
 .add-subtask { height: 38px; margin-top: 6px; color: var(--ui-primary); font-weight: 600; }
+.progress-section { padding: 16px 0 12px; border-bottom: 1px solid #e6ebf0; }
+.progress-head { display: flex; align-items: center; gap: 10px; }
+.progress-head .section-label { margin: 0; flex: 1; }
+.progress-state { padding: 2px 8px; border-radius: 999px; background: #eef3f9; color: #6d7c8c; font-size: 11px; font-weight: 600; }
+.progress-state.doing { background: color-mix(in srgb, var(--progress-color, #2f80ed) 14%, white); color: color-mix(in srgb, var(--progress-color, #2f80ed) 78%, #1f3550); }
+.progress-state.done { background: #e8f4ec; color: #2f7d4d; }
+.progress-state.failed { background: #fdeeec; color: #b0524b; }
+.progress-number { display: inline-flex; align-items: center; color: #5f6d7c; gap: 2px; font-size: 12px; }
+.progress-number input { width: 54px; height: 30px; padding: 0 7px; border: 1px solid var(--ui-line); border-radius: 7px; background: var(--ui-surface-soft); color: #3d4a58; font-size: 13px; text-align: right; }
+.progress-range { width: 100%; height: 22px; margin: 13px 0 2px; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer; }
+.progress-range::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--progress-color, #2f80ed) 0 var(--range-progress, 0%), #e5ecf4 var(--range-progress, 0%) 100%); }
+.progress-range::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -6px; border: 2px solid var(--progress-color, #2f80ed); border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(31, 70, 116, .22); -webkit-appearance: none; }
+.progress-range::-moz-range-track { height: 6px; border-radius: 3px; background: #e5ecf4; }
+.progress-range::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--progress-color, #2f80ed); }
+.progress-range::-moz-range-thumb { width: 14px; height: 14px; border: 2px solid var(--progress-color, #2f80ed); border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(31, 70, 116, .22); }
+.progress-range:focus-visible { outline: 3px solid rgba(47, 128, 237, .28); outline-offset: 4px; border-radius: 999px; }
+.progress-range:disabled { cursor: not-allowed; opacity: .62; }
+.progress-hint { margin: 8px 0 0; color: #8a96a3; font-size: 11px; line-height: 1.5; }
 .notes-editor { padding-top: 18px; }
 .notes-editor textarea { min-height: 128px; padding: 12px 13px; line-height: 1.7; }
 .notes-editor textarea, .time-sheet input, .repeat-config input, .repeat-config select { border-color: var(--ui-line); border-radius: 7px; background: var(--ui-surface-soft); }
@@ -574,6 +592,13 @@ body, .app-shell, .workspace, .loading-screen { background: var(--ui-canvas); }
 .task-card .task-check.done { border-color: var(--task-color); background: var(--task-color); }
 .schedule-card, .month-item, .month-overflow-item { background: var(--task-color); }
 .schedule-card.status-done, .schedule-card.status-failed, .month-item.status-done, .month-item.status-failed, .month-overflow-item.status-done, .month-overflow-item.status-failed { background: color-mix(in srgb, var(--task-color) 62%, white); }
+.schedule-card.status-doing, .month-item.status-doing, .month-overflow-item.status-doing { background: color-mix(in srgb, var(--task-color) 84%, #10243f); box-shadow: inset 0 1px rgba(255, 255, 255, .16); }
+.schedule-card.status-doing { padding-bottom: 8px; }
+.task-progress { position: absolute; right: 6px; bottom: 3px; left: 6px; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, .30); overflow: hidden; }
+.task-progress > span { display: block; height: 100%; border-radius: inherit; background: #fff; transition: width .18s ease; }
+.month-item .task-progress, .month-overflow-item .task-progress { right: 5px; bottom: 2px; left: 5px; }
+.task-check.modal-check.doing { position: relative; border-color: transparent; background: conic-gradient(#3185ed calc(var(--modal-progress, 0) * 1%), #dbe7f5 0); }
+.task-check.modal-check.doing::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: #fff; }
 .month-item.calendar-anniversary, .month-overflow-item.calendar-anniversary { background: #eaf2fc; color: #6686a8; border-left: 2px solid #acc4df; }
 .month-item.calendar-anniversary.kind-birthday, .month-overflow-item.calendar-anniversary.kind-birthday { background: #fff0e6; color: #a97959; border-left-color: #e9c2a6; }
 .month-item.calendar-anniversary.kind-anniversary, .month-overflow-item.calendar-anniversary.kind-anniversary { background: #faedf2; color: #a27286; border-left-color: #dcb9c9; }

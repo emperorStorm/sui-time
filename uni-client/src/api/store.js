@@ -196,6 +196,7 @@ export function saveTask(input, children, options = {}) {
     const overrides = parseOverrides(existing)
     const { title, categoryId, plannedDate, plannedTime, plannedEndTime, scheduleKind, priority, reminderOffsets, notes } = normalized
     const entry = { ...overrides[occurrence.date], title, categoryId, plannedDate, plannedTime, plannedEndTime, scheduleKind, priority, reminderOffsets, notes }
+    if (typeof normalized.progress === 'number') entry.progress = normalized.progress
     if (options.status === 'failed') {
       // 标记失败不改变本次子事项完成态
     } else if (children !== undefined) {

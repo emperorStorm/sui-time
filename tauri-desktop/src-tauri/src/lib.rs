@@ -30,7 +30,7 @@ use db::{
     get_last_task_priority, list_categories, list_task_children, list_tasks, login, logout,
     needs_setup, open_app_db, reschedule_overdue_tasks, reschedule_task, restore_app_data,
     save_category, save_last_task_category, save_last_task_priority, save_show_completed,
-    save_task, set_task_status, sync_task_children, today_string,
+    save_task, set_task_progress, set_task_status, sync_task_children, today_string,
 };
 use models::{
     AccountInput, BootState, Category, CategoryInput, ReminderNotificationRequest,
@@ -298,6 +298,19 @@ fn set_user_task_status(
 }
 
 #[tauri::command]
+fn set_user_task_progress(
+    app: tauri::AppHandle,
+    task_id: String,
+    progress: i64,
+) -> Result<Task, String> {
+    let conn = open_app_db(&app)?;
+    after_write(
+        &app,
+        set_task_progress(&conn, &require_user_id(&conn)?, &task_id, progress),
+    )
+}
+
+#[tauri::command]
 fn count_unfinished_user_task_children(
     app: tauri::AppHandle,
     task_id: String,
@@ -479,6 +492,7 @@ pub fn run() {
             list_user_task_children,
             sync_user_task_children,
             set_user_task_status,
+            set_user_task_progress,
             count_unfinished_user_task_children,
             complete_user_task_with_children,
             reschedule_user_task,

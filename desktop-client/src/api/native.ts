@@ -95,7 +95,7 @@ const demoCategories: Category[] = [
 
 let demoTasks: Task[] = [
   task('完成产品方案', 'work', today(), '10:00', '整理首版信息架构和界面细节。'),
-  task('整理本周会议记录', 'work', addDays(today(), 1), null, ''),
+  { ...task('整理本周会议记录', 'work', addDays(today(), 1), null, ''), progress: 40 },
   task('阅读半小时', 'growth', today(), '20:30', '保持输入，记录一个值得实践的想法。'),
   task('预订周末晚餐', 'life', addDays(today(), 3), '18:30', ''),
   task('写一封感谢信', null, null, null, '')
@@ -108,7 +108,7 @@ const holidayRequests = new Map<number, Promise<HolidayDay[] | null>>()
 function task(title: string, categoryId: string | null, plannedDate: string | null, plannedTime: string | null, notes: string): Task {
   const category = demoCategories.find(item => item.id === categoryId)
   const now = Date.now()
-  return { id: crypto.randomUUID(), title, categoryId, categoryName: category?.name ?? null, categoryColor: category?.color ?? null, categoryIcon: category?.icon ?? null, plannedDate, plannedTime, plannedEndTime: null, scheduleKind: plannedTime ? 'point' : 'all_day', priority: 'not_urgent_not_important', repeatRule: '{"kind":"none"}', occurrenceOverrides: '{}', reminderOffsets: [], sortOrder: 0, parentTaskId: null, failureReason: null, notes, status: 'todo', createdAt: now, completedAt: null, updatedAt: now }
+  return { id: crypto.randomUUID(), title, categoryId, categoryName: category?.name ?? null, categoryColor: category?.color ?? null, categoryIcon: category?.icon ?? null, plannedDate, plannedTime, plannedEndTime: null, scheduleKind: plannedTime ? 'point' : 'all_day', priority: 'not_urgent_not_important', repeatRule: '{"kind":"none"}', occurrenceOverrides: '{}', reminderOffsets: [], sortOrder: 0, parentTaskId: null, status: 'todo', progress: 0, failureReason: null, notes, createdAt: now, completedAt: null, updatedAt: now }
 }
 
 function today() {
@@ -482,7 +482,7 @@ export async function saveTask(input: TaskInput): Promise<Task> {
     try { return JSON.parse(input.repeatRule).kind !== 'none' } catch { return false }
   })()
   const status: TaskStatus = repeating ? 'todo' : existing?.status || 'todo'
-  const result: Task = { id: input.id || crypto.randomUUID(), title: input.title, categoryId: input.categoryId, categoryName: category?.name ?? null, categoryColor: category?.color ?? null, categoryIcon: category?.icon ?? null, plannedDate: input.plannedDate, plannedTime: input.plannedTime, plannedEndTime: input.plannedEndTime, scheduleKind: input.scheduleKind, priority: input.priority, repeatRule: input.repeatRule, occurrenceOverrides, reminderOffsets: input.reminderOffsets, sortOrder: existing?.sortOrder || 0, parentTaskId: input.parentTaskId, failureReason: status === 'failed' ? normalizeFailureReason(input.failureReason) : null, notes: input.notes, status, createdAt: existing?.createdAt || now, completedAt: repeating ? null : existing?.completedAt || null, updatedAt: now }
+  const result: Task = { id: input.id || crypto.randomUUID(), title: input.title, categoryId: input.categoryId, categoryName: category?.name ?? null, categoryColor: category?.color ?? null, categoryIcon: category?.icon ?? null, plannedDate: input.plannedDate, plannedTime: input.plannedTime, plannedEndTime: input.plannedEndTime, scheduleKind: input.scheduleKind, priority: input.priority, repeatRule: input.repeatRule, occurrenceOverrides, reminderOffsets: input.reminderOffsets, sortOrder: existing?.sortOrder || 0, parentTaskId: input.parentTaskId, status, progress: repeating ? 0 : existing?.progress ?? 0, failureReason: status === 'failed' ? normalizeFailureReason(input.failureReason) : null, notes: input.notes, createdAt: existing?.createdAt || now, completedAt: repeating ? null : existing?.completedAt || null, updatedAt: now }
   if (existing) demoTasks = demoTasks.map(item => item.id === result.id ? result : item)
   else demoTasks.push(result)
   return result
@@ -604,15 +604,26 @@ export async function syncTaskChildren(input: TaskChildrenInput): Promise<Task[]
       })
     }
     const doneIds = [...new Set(input.children.filter(child => child.status === 'done' && child.id && !deletedIds.has(child.id)).map(child => child.id as string))]
-    overrides[occurrenceDate] = { ...overrides[occurrenceDate], childDoneIds: doneIds }
+    const occurrenceChildren = nextTasks.filter(item => item.parentTaskId === input.parentTaskId)
+    const progress = occurrenceChildren.length
+      ? doneIds.length >= occurrenceChildren.length ? 100 : Math.min(99, Math.round(doneIds.length / occurrenceChildren.length * 100))
+      : 0
+    const previousEntry = overrides[occurrenceDate]
+    const entryStatus = previousEntry?.status === 'failed'
+      ? 'failed'
+      : occurrenceChildren.length && doneIds.length >= occurrenceChildren.length ? 'done' : 'todo'
+    overrides[occurrenceDate] = { ...previousEntry, childDoneIds: doneIds, progress, status: entryStatus, failureReason: entryStatus === 'failed' ? previousEntry?.failureReason ?? null : null }
     nextTasks = nextTasks.map(item => item.id === parent.id ? { ...item, occurrenceOverrides: JSON.stringify(overrides), updatedAt: now } : item)
   } else {
     const nextChildren = nextTasks.filter(item => item.parentTaskId === input.parentTaskId)
     if (!parent.parentTaskId && parent.status !== 'failed' && isNonRepeatingTask(parent) && nextChildren.length) {
-      const nextStatus: TaskStatus = nextChildren.every(item => item.status === 'done') ? 'done' : 'todo'
-      if (parent.status !== nextStatus) {
+      const doneCount = nextChildren.filter(item => item.status === 'done').length
+      const nextProgress = doneCount >= nextChildren.length ? 100 : Math.min(99, Math.round(doneCount / nextChildren.length * 100))
+      const nextStatus: TaskStatus = doneCount >= nextChildren.length ? 'done' : 'todo'
+      const currentParent = nextTasks.find(item => item.id === parent.id) || parent
+      if (currentParent.status !== nextStatus || currentParent.progress !== nextProgress) {
         nextTasks = nextTasks.map(item => item.id === parent.id
-          ? { ...item, status: nextStatus, failureReason: null, completedAt: nextStatus === 'done' ? now : null, updatedAt: now }
+          ? { ...item, status: nextStatus, progress: nextProgress, failureReason: null, completedAt: nextStatus === 'done' ? now : null, updatedAt: now }
           : item)
       }
     }
@@ -632,13 +643,26 @@ function isNonRepeatingTask(task: Task) {
   }
 }
 
-export async function setTaskStatus(taskId: string, status: TaskStatus, failureReason: string | null = null): Promise<Task> {
-  if (isTauriRuntime()) return invoke('set_user_task_status', { taskId, status, failureReason })
+export async function setTaskStatus(taskId: string, status: TaskStatus, failureReason: string | null = null): Promise<Task> {  if (isTauriRuntime()) return invoke('set_user_task_status', { taskId, status, failureReason })
   const task = demoTasks.find(item => item.id === taskId)
   if (!task) throw new Error('事项不存在')
   if (status === 'failed' && task.parentTaskId) throw new Error('子事项不支持标记失败')
-  const updated = { ...task, status, failureReason: status === 'failed' ? normalizeFailureReason(failureReason) : null, completedAt: status === 'done' ? Date.now() : null, updatedAt: Date.now() } as Task
-  demoTasks = demoTasks.map(item => item.id === taskId ? updated : status === 'todo' && task.status === 'done' && item.parentTaskId === taskId ? { ...item, status: 'todo', failureReason: null, completedAt: null, updatedAt: updated.updatedAt } : item)
+  const updated = { ...task, status, progress: status === 'done' ? 100 : status === 'todo' && task.status === 'done' ? 0 : task.progress, failureReason: status === 'failed' ? normalizeFailureReason(failureReason) : null, completedAt: status === 'done' ? Date.now() : null, updatedAt: Date.now() } as Task
+  demoTasks = demoTasks.map(item => item.id === taskId ? updated : status === 'todo' && task.status === 'done' && item.parentTaskId === taskId ? { ...item, status: 'todo', progress: 0, failureReason: null, completedAt: null, updatedAt: updated.updatedAt } : item)
+  return updated
+}
+
+export async function setTaskProgress(taskId: string, progress: number): Promise<Task> {
+  if (isTauriRuntime()) return invoke('set_user_task_progress', { taskId, progress })
+  const task = demoTasks.find(item => item.id === taskId)
+  if (!task) throw new Error('事项不存在')
+  if (!Number.isInteger(progress) || progress < 0 || progress > 99) throw new Error('进度需为 0 至 99，完成事项请使用完成操作')
+  if (task.parentTaskId) throw new Error('子事项不支持设置进度')
+  if (isDemoRepeatingTask(task)) throw new Error('重复事项请按单次出现设置进度')
+  if (task.status !== 'todo') throw new Error('请在恢复为待完成后调整进度')
+  if (demoTasks.some(item => item.parentTaskId === taskId)) throw new Error('有子事项时进度由子事项完成数自动计算')
+  const updated = { ...task, progress, updatedAt: Date.now() }
+  demoTasks = demoTasks.map(item => item.id === taskId ? updated : item)
   return updated
 }
 
@@ -663,7 +687,7 @@ export async function completeTaskWithChildren(taskId: string): Promise<Task> {
   const now = Date.now()
   demoTasks = demoTasks.map(item => {
     if (item.id !== taskId && (item.parentTaskId !== taskId || item.status === 'done')) return item
-    return { ...item, status: 'done', failureReason: null, completedAt: now, updatedAt: now }
+    return { ...item, status: 'done', progress: 100, failureReason: null, completedAt: now, updatedAt: now }
   })
   return demoTasks.find(item => item.id === taskId) as Task
 }

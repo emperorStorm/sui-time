@@ -88,9 +88,10 @@
             <section v-for="day in weekDays" :key="day.date" :class="['week-day', { today: day.date === todayDate }]" @dragover.prevent @drop="dropOnDate(day.date)">
               <header><span class="week-day-number">{{ day.day }}</span><strong>{{ day.weekday }}</strong><button class="icon-button ghost" title="新建当天事项" @click="openTaskModal(undefined, undefined, day.date)"><Plus :size="17" /></button></header>
               <div class="day-task-list">
-                <button v-for="item in tasksForDate(day.date)" :key="item.id" :class="['schedule-card', `status-${item.status}`]" :style="{ '--task-color': item.categoryColor || '#8b98a8' }" :title="scheduleTaskDescription(item)" :aria-label="scheduleTaskDescription(item)" draggable="true" @dragstart="draggedTaskId = item.id" @click="openTaskModal(undefined, item)">
+                <button v-for="item in tasksForDate(day.date)" :key="item.id" :class="['schedule-card', `status-${taskDisplayState(item)}`]" :style="{ '--task-color': item.categoryColor || '#8b98a8' }" :title="scheduleTaskDescription(item)" :aria-label="scheduleTaskDescription(item)" draggable="true" @dragstart="draggedTaskId = item.id" @click="openTaskModal(undefined, item)">
                   <span class="schedule-task-mark" aria-hidden="true"><Check v-if="item.status === 'done'" :size="12" /><X v-else-if="item.status === 'failed'" :size="12" /><template v-else>{{ taskPriorityOptions.get(item.priority)?.mark || '—' }}</template></span>
                   <span class="schedule-task-title">{{ item.title }}</span><time v-if="item.plannedTime">{{ item.plannedTime }}</time>
+                  <span v-if="taskDisplayState(item) === 'doing'" class="task-progress" aria-hidden="true"><span :style="{ width: `${taskProgressPercent(item)}%` }"></span></span>
                 </button>
               </div>
             </section>
@@ -111,9 +112,10 @@
                 </header>
                 <div class="month-items">
                   <button v-for="item in day.anniversaries.slice(0, 4)" :key="`anniversary-${item.anniversaryId}`" :class="['month-item', 'calendar-anniversary', `kind-${item.kind}`, { commemorated: item.record?.confirmedAt }]" :title="`${item.label}，${item.record?.confirmedAt ? '已纪念' : '查看本次纪念'}`" @click="openCalendarAnniversary(item)"><span>{{ anniversaryMarks.get(item.kind) }}</span><span class="schedule-task-title">{{ item.label }}</span><Check v-if="item.record?.confirmedAt" :size="12" /></button>
-                  <button v-for="item in day.tasks.slice(0, Math.max(0, 4 - day.anniversaries.length))" :key="item.id" :class="['month-item', `status-${item.status}`]" :style="{ '--task-color': item.categoryColor || '#8b98a8' }" :title="scheduleTaskDescription(item)" :aria-label="scheduleTaskDescription(item)" draggable="true" @dragstart="draggedTaskId = item.id" @click="openTaskModal(undefined, item)">
+                  <button v-for="item in day.tasks.slice(0, Math.max(0, 4 - day.anniversaries.length))" :key="item.id" :class="['month-item', `status-${taskDisplayState(item)}`]" :style="{ '--task-color': item.categoryColor || '#8b98a8' }" :title="scheduleTaskDescription(item)" :aria-label="scheduleTaskDescription(item)" draggable="true" @dragstart="draggedTaskId = item.id" @click="openTaskModal(undefined, item)">
                     <span class="schedule-task-mark" aria-hidden="true"><Check v-if="item.status === 'done'" :size="12" /><X v-else-if="item.status === 'failed'" :size="12" /><template v-else>{{ taskPriorityOptions.get(item.priority)?.mark || '—' }}</template></span>
                     <span class="schedule-task-title">{{ item.title }}</span><time v-if="item.plannedTime">{{ item.plannedTime }}</time>
+                    <span v-if="taskDisplayState(item) === 'doing'" class="task-progress" aria-hidden="true"><span :style="{ width: `${taskProgressPercent(item)}%` }"></span></span>
                   </button>
                 </div>
               </section>
@@ -141,9 +143,10 @@
           <p v-if="monthOverflowAnniversaries.length" class="calendar-group-label">纪念日</p>
           <button v-for="item in monthOverflowAnniversaries" :key="item.anniversaryId" :class="['month-overflow-item', 'calendar-anniversary', `kind-${item.kind}`, { commemorated: item.record?.confirmedAt }]" :title="item.label" @click="openCalendarAnniversary(item)"><span>{{ anniversaryMarks.get(item.kind) }}</span><span class="schedule-task-title">{{ item.label }}</span><Check v-if="item.record?.confirmedAt" :size="12" /></button>
           <p v-if="monthOverflowAnniversaries.length && monthOverflowTasks.length" class="calendar-group-label">待办</p>
-          <button v-for="item in monthOverflowTasks" :key="item.id" type="button" :class="['month-overflow-item', `status-${item.status}`]" :style="{ '--task-color': item.categoryColor || '#8b98a8' }" :title="scheduleTaskDescription(item)" :aria-label="scheduleTaskDescription(item)" @click="openTaskFromMonthOverflow(item)">
+          <button v-for="item in monthOverflowTasks" :key="item.id" type="button" :class="['month-overflow-item', `status-${taskDisplayState(item)}`]" :style="{ '--task-color': item.categoryColor || '#8b98a8' }" :title="scheduleTaskDescription(item)" :aria-label="scheduleTaskDescription(item)" @click="openTaskFromMonthOverflow(item)">
             <span class="schedule-task-mark" aria-hidden="true"><Check v-if="item.status === 'done'" :size="12" /><X v-else-if="item.status === 'failed'" :size="12" /><template v-else>{{ taskPriorityOptions.get(item.priority)?.mark || '—' }}</template></span>
             <span class="schedule-task-title">{{ item.title }}</span><time v-if="item.plannedTime">{{ item.plannedTime }}</time>
+            <span v-if="taskDisplayState(item) === 'doing'" class="task-progress" aria-hidden="true"><span :style="{ width: `${taskProgressPercent(item)}%` }"></span></span>
           </button>
         </section>
       </Transition>
@@ -154,12 +157,13 @@
     <Transition name="modal" :duration="{ enter: 260, leave: 180 }">
       <div v-if="taskModalOpen" class="modal-backdrop task-backdrop" @mousedown.self="closeTaskModal">
       <form class="modal-panel task-modal" @mousedown="closeTaskMenusOnOutsideClick($event); handleTaskModalBlankClick($event)" @submit.prevent="persistTaskDraft()">
-        <header class="task-modal-head"><span v-if="editingRepeatRule" class="task-check modal-check task-repeat" title="重复事项请在周或月视图中更新单次状态"><CircleDot :size="18" /></span><button v-else type="button" :class="['task-check', 'modal-check', taskDraftStatus]" :disabled="savingTask || updatingTaskStatus" :title="taskStatusActionLabel" :aria-label="taskStatusActionLabel" :aria-pressed="taskDraftStatus !== 'todo'" @click="toggleTaskStatusFromModal"><Check v-if="taskDraftStatus === 'done'" :size="14" /><X v-else-if="taskDraftStatus === 'failed'" :size="14" /></button><input v-model.trim="taskDraft.title" maxlength="120" autofocus placeholder="输入事项名称" @blur="flushTaskDraftSave" /><div class="task-head-actions"><button :class="['priority-trigger', `priority-${taskDraft.priority}`]" type="button" :title="`优先级：${selectedPriorityOption.label}`" :aria-label="`设置优先级，当前${selectedPriorityOption.label}`" :aria-expanded="priorityOpen" @click="priorityOpen = !priorityOpen"><span class="priority-trigger-mark" aria-hidden="true">{{ selectedPriorityOption.mark }}</span></button><button v-if="selectedTaskCategory" class="task-category-trigger" type="button" :style="{ color: selectedTaskCategory.color, backgroundColor: `${selectedTaskCategory.color}22` }" :title="`分类：${selectedTaskCategory.name}`" :aria-label="`选择分类，当前${selectedTaskCategory.name}`" :aria-expanded="categoryMenuOpen" @click="categoryMenuOpen = !categoryMenuOpen"><component :is="categoryIconComponent(selectedTaskCategory.icon)" :size="19" /></button></div></header>
+        <header class="task-modal-head"><span v-if="editingRepeatRule" class="task-check modal-check task-repeat" title="重复事项请在周或月视图中更新单次状态"><CircleDot :size="18" /></span><button v-else type="button" :class="['task-check', 'modal-check', taskDraftDisplayState]" :style="{ '--modal-progress': displayedProgress }" :disabled="savingTask || updatingTaskStatus" :title="taskStatusActionLabel" :aria-label="taskStatusActionLabel" :aria-pressed="taskDraftStatus !== 'todo'" @click="toggleTaskStatusFromModal"><Check v-if="taskDraftStatus === 'done'" :size="14" /><X v-else-if="taskDraftStatus === 'failed'" :size="14" /></button><input v-model.trim="taskDraft.title" maxlength="120" autofocus placeholder="输入事项名称" @blur="flushTaskDraftSave" /><div class="task-head-actions"><button :class="['priority-trigger', `priority-${taskDraft.priority}`]" type="button" :title="`优先级：${selectedPriorityOption.label}`" :aria-label="`设置优先级，当前${selectedPriorityOption.label}`" :aria-expanded="priorityOpen" @click="priorityOpen = !priorityOpen"><span class="priority-trigger-mark" aria-hidden="true">{{ selectedPriorityOption.mark }}</span></button><button v-if="selectedTaskCategory" class="task-category-trigger" type="button" :style="{ color: selectedTaskCategory.color, backgroundColor: `${selectedTaskCategory.color}22` }" :title="`分类：${selectedTaskCategory.name}`" :aria-label="`选择分类，当前${selectedTaskCategory.name}`" :aria-expanded="categoryMenuOpen" @click="categoryMenuOpen = !categoryMenuOpen"><component :is="categoryIconComponent(selectedTaskCategory.icon)" :size="19" /></button></div></header>
         <Transition name="popover"><div v-if="priorityOpen" class="priority-menu"><button v-for="option in priorityOptions" :key="option.value" :class="[option.value, { selected: taskDraft.priority === option.value }]" type="button" @click="selectTaskPriority(option.value)"><span class="priority-option-mark">{{ option.mark }}</span><strong>{{ option.label }}</strong><Check v-if="taskDraft.priority === option.value" :size="16" /></button></div></Transition>
         <Transition name="popover"><div v-if="categoryMenuOpen" class="task-category-menu" role="menu" aria-label="选择分类"><button v-for="category in orderedCategories" :key="category.id" type="button" :class="{ selected: taskDraft.categoryId === category.id }" role="menuitemradio" :aria-checked="taskDraft.categoryId === category.id" @click="selectTaskCategory(category.id)"><span :style="{ color: category.color, backgroundColor: `${category.color}22` }"><component :is="categoryIconComponent(category.icon)" :size="18" /></span><strong>{{ category.name }}</strong><Check v-if="taskDraft.categoryId === category.id" :size="15" /></button></div></Transition>
         <div ref="taskModalBody" class="task-modal-body" @dragover="scrollChildDrag($event)" @dragleave="leaveChildDragBody($event)">
           <section class="task-meta-list" aria-label="事项属性"><button type="button" class="task-meta-row" @click="timeOpen = true"><AlarmClock :size="20" /><span><small>日期与时间</small><strong>{{ timeSummary }}</strong></span><ChevronRight :size="18" /></button><button type="button" class="task-meta-row" :disabled="!canSetReminder" @click="openReminderSheet"><BellRing :size="20" /><span><small>提醒</small><strong>{{ reminderSummary }}</strong></span><ChevronRight :size="18" /></button><button type="button" class="task-meta-row" @click="repeatOpen = true"><CircleDot :size="20" /><span><small>重复</small><strong>{{ repeatSummary }}</strong></span><ChevronRight :size="18" /></button></section>
           <section class="subtask-section" :style="{ '--subtask-color': selectedTaskCategory?.color || '#2F80ED' }"><div class="section-label">子事项</div><p v-if="editingRepeatRule" class="subtask-hint">子事项完成状态按每次出现记录，请在周或月视图中勾选。</p><p v-else-if="editingOccurrence" class="subtask-hint">子事项名称和增删属于整个重复系列，勾选只影响本次出现。</p><div class="subtask-list"><div v-for="subtask in childDrafts" :key="subtask.id" :class="['subtask-row', { 'is-dragging': draggedChildId === subtask.id, 'is-drag-over': dragOverChildId === subtask.id && !childDropAfter, 'is-drag-over-after': dragOverChildId === subtask.id && childDropAfter }]" :data-child-id="subtask.id" draggable="true" @dragstart="startChildDrag(subtask.id, $event)" @dragover.prevent="dragOverChild(subtask.id, $event)" @drop.prevent="dropChild(subtask.id)" @dragend="endChildDrag"><button type="button" class="subtask-drag-handle" title="拖动调整顺序" aria-label="拖动调整顺序" draggable="false" @pointerdown.stop.prevent="startChildPointerDrag(subtask.id, $event)" @mousedown.stop><GripVertical :size="17" /></button><button v-if="!editingRepeatRule" type="button" :class="['task-check', { done: subtask.status === 'done' }]" :disabled="savingTask || updatingTaskStatus" :aria-label="subtask.status === 'done' ? '标记子事项为待完成' : '标记子事项为已完成'" :aria-pressed="subtask.status === 'done'" @click="toggleChildDraftStatus(subtask)"><Check v-if="subtask.status === 'done'" :size="13" /></button><input :data-subtask-id="subtask.id" v-model.trim="subtask.title" maxlength="120" placeholder="子事项" @input="syncTaskDraftStatusWithChildren" @blur="flushTaskDraftSave" @keydown.enter.prevent="addChildDraft(subtask.id)" /><button type="button" class="subtask-remove" title="删除子事项" @click="removeChildDraft(subtask.id)"><CircleMinus :size="17" /></button></div></div><button type="button" class="add-subtask" @click="addChildDraft()"><Plus :size="20" />添加子事项</button></section>
+          <section v-if="taskDraft.id && !taskDraft.parentTaskId && !editingRepeatRule" class="progress-section" :style="{ '--progress-color': selectedTaskCategory?.color || '#2F80ED' }"><div class="progress-head"><span class="section-label">进度</span><span :class="['progress-state', taskDraftDisplayState]">{{ progressStateLabel }}</span><label class="progress-number"><input type="number" min="0" max="100" step="1" :value="displayedProgress" :disabled="progressInputLocked" aria-label="进度百分比" @change="commitProgressInput" />%</label></div><input class="progress-range" type="range" min="0" max="100" step="1" :value="displayedProgress" :style="{ '--range-progress': `${displayedProgress}%` }" :disabled="progressInputLocked" :aria-valuetext="`${displayedProgress}%，${progressStateLabel}`" @input="previewProgress" @change="commitProgressInput" /><p class="progress-hint">{{ progressHint }}</p></section>
           <label class="notes-editor"><span class="section-label">备注</span><textarea ref="notesTextarea" v-model.trim="taskDraft.notes" rows="4" maxlength="1000" placeholder="补充一点上下文，给未来的自己。" @input="resizeNotesEditor({ keepCaretVisible: true })" @blur="flushTaskDraftSave"></textarea></label>
         </div>
         <footer><div class="task-footer-start"><button v-if="taskDraft.id" class="quiet-button danger-text" type="button" @click="deleteTaskFromModal">删除</button><button v-if="taskDraft.id && !editingRepeatRule && taskDraftStatus !== 'failed'" class="quiet-button failure-action" type="button" :disabled="savingTask || updatingTaskStatus" @click="markTaskFailed"><strong>{{ updatingTaskStatus ? '正在标记' : '失败' }}</strong></button></div><span v-if="taskSaveError || savingTask" class="task-save-state" :class="{ error: taskSaveError }">{{ taskSaveError || '正在保存…' }}</span><button v-if="taskSaveError" class="quiet-button" type="button" @click="retryTaskAutoSave">重试</button></footer>
@@ -214,7 +218,7 @@ import { anniversaryOccurrences, anniversaryTypes } from '../../shared/anniversa
 import { listAnniversaries, listAnniversaryRecords } from './api/native'
 import type { AnniversarySummary, AnniversaryRecord, AnniversaryOccurrence } from './types'
 import { AlarmClock, ArrowRight, BellRing, BookOpen, BriefcaseBusiness, CalendarDays, CalendarHeart, CalendarRange, Check, ChevronLeft, ChevronRight, CircleDot, CircleMinus, Dumbbell, Download, Eye, EyeOff, GripVertical, HeartPulse, House, Info, Lightbulb, LayoutGrid, LogOut, Pencil, Plane, Plus, RefreshCw, RotateCcw, Search, ShoppingBag, Tags as CategoryIcon, Target, Trash2, Upload, UsersRound, Utensils, WalletCards, X } from 'lucide-vue-next'
-import { completeTaskWithChildren, createAccount, currentVersion, exportEncryptedBackup, formatUpdateError, getBootState, getCachedHolidayCalendar, getLastTaskCategory, getLastTaskPriority, listCategories, listTaskChildren, listTasks, loginUser, logoutUser, refreshHolidayCalendar, removeCategory, removeTask, rescheduleTask, restoreEncryptedBackup, saveCategory, saveLastTaskCategory, saveLastTaskPriority, saveShowCompleted, saveTask, setTaskStatus, syncTaskChildren } from './api/native'
+import { completeTaskWithChildren, createAccount, currentVersion, exportEncryptedBackup, formatUpdateError, getBootState, getCachedHolidayCalendar, getLastTaskCategory, getLastTaskPriority, listCategories, listTaskChildren, listTasks, loginUser, logoutUser, refreshHolidayCalendar, removeCategory, removeTask, rescheduleTask, restoreEncryptedBackup, saveCategory, saveLastTaskCategory, saveLastTaskPriority, saveShowCompleted, saveTask, setTaskProgress, setTaskStatus, syncTaskChildren } from './api/native'
 import type { UpdateCheckResult } from './api/native'
 import AppNotificationCenter from './components/AppNotificationCenter.vue'
 import TaskDateTimePicker, { type TaskTimeSelection } from './components/TaskDateTimePicker.vue'
@@ -226,6 +230,7 @@ import { isRepeatingTask, parseOccurrenceId, parseOverrides, parseRepeatRule, ta
 
 type View = TaskView | 'categories' | 'anniversaries' | 'about' | 'sync'
 type Notice = { text: string; type: 'success' | 'error' }
+type TaskDisplayState = Task['status'] | 'doing'
 
 const colors = ['#4D82D5', '#13A66A', '#E96E4D', '#C65376', '#DE9A22', '#7457D9', '#3489C5', '#D95B8D', '#2DAD96', '#D66A3A', '#70964A', '#8A6B54', '#557DCC', '#D3505A', '#599F82', '#7A7FBE']
 const weekdayLabels = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -309,6 +314,9 @@ const notesTextarea = ref<HTMLTextAreaElement | null>(null)
 const deletedChildIds = ref<string[]>([])
 const persistedChildIds = ref<Set<string>>(new Set())
 const taskDraftStatus = ref<Task['status']>('todo')
+const taskProgress = ref(0)
+const persistedProgress = ref(0)
+const progressSaving = ref(false)
 const draggedChildId = ref<string | null>(null)
 const dragOverChildId = ref<string | null>(null)
 const childDropAfter = ref(false)
@@ -347,6 +355,29 @@ const repeatOptions: Array<{ value: RepeatRule['kind']; label: string; hint: str
 const repeatDraft = reactive<RepeatRule>({ kind: 'none', interval: 1, endMode: 'never' })
 const editingOccurrence = ref<{ source: Task; date: string } | null>(null)
 const editingRepeatRule = computed(() => !editingOccurrence.value && parseRepeatRule(taskDraft.repeatRule).kind !== 'none')
+const childProgressTotal = computed(() => effectiveChildDrafts.value.length)
+const childProgressDone = computed(() => effectiveChildDrafts.value.filter(item => item.status === 'done').length)
+const displayedProgress = computed(() => {
+  if (childProgressTotal.value) {
+    if (childProgressDone.value >= childProgressTotal.value) return 100
+    return Math.min(99, Math.round(childProgressDone.value / childProgressTotal.value * 100))
+  }
+  return Math.min(100, Math.max(0, Math.round(taskProgress.value)))
+})
+const taskDraftDisplayState = computed<TaskDisplayState>(() => {
+  if (taskDraftStatus.value === 'done') return 'done'
+  if (taskDraftStatus.value === 'failed') return 'failed'
+  return displayedProgress.value > 0 ? 'doing' : 'todo'
+})
+const progressStateLabel = computed(() => taskDraftDisplayState.value === 'done' ? '已完成' : taskDraftDisplayState.value === 'failed' ? '失败' : taskDraftDisplayState.value === 'doing' ? '进行中' : '未开始')
+const progressInputLocked = computed(() => progressSaving.value || savingTask.value || updatingTaskStatus.value || !taskDraft.id || Boolean(taskDraft.parentTaskId) || editingRepeatRule.value || taskDraftStatus.value !== 'todo' || childProgressTotal.value > 0)
+const progressHint = computed(() => {
+  if (taskDraftStatus.value === 'failed') return '恢复为待完成后可调整进度'
+  if (taskDraftStatus.value === 'done') return '已完成事项进度固定为 100%'
+  if (childProgressTotal.value) return `由 ${childProgressDone.value}/${childProgressTotal.value} 个子事项自动计算`
+  if (editingOccurrence.value) return '本次进度仅影响当前这一天'
+  return '拖动滑块或输入百分比，100% 即完成'
+})
 const reminderOptions = [
   { value: 0, label: '准时提醒' }, { value: 5, label: '提前 5 分钟' }, { value: 15, label: '提前 15 分钟' },
   { value: 30, label: '提前 30 分钟' }, { value: 60, label: '提前 1 小时' }, { value: 120, label: '提前 2 小时' }
@@ -925,6 +956,9 @@ async function openTaskModal(categoryId?: string | null, item?: Task, date?: str
   const occurrence = item ? parseOccurrenceId(item.id) : null
   editingOccurrence.value = occurrence ? { source: tasks.value.find(task => task.id === occurrence.sourceId) || item!, date: occurrence.date } : null
   taskDraftStatus.value = item?.status || 'todo'
+  taskProgress.value = item?.progress ?? 0
+  persistedProgress.value = taskProgress.value
+  progressSaving.value = false
   const defaultCategoryId = categoryId ?? (lastTaskCategoryId.value && categories.value.some(category => category.id === lastTaskCategoryId.value) ? lastTaskCategoryId.value : categories.value[0]?.id ?? null)
   Object.assign(taskDraft, item ? { id: item.id, title: item.title, categoryId: item.categoryId, plannedDate: item.plannedDate, plannedTime: item.plannedTime, plannedEndTime: item.plannedEndTime, scheduleKind: item.scheduleKind, priority: item.priority, repeatRule: item.repeatRule, occurrenceOverrides: item.occurrenceOverrides, reminderOffsets: [...item.reminderOffsets], parentTaskId: item.parentTaskId, failureReason: item.failureReason, notes: item.notes } : { id: undefined, title: '', categoryId: defaultCategoryId, plannedDate: date ?? null, plannedTime: null, plannedEndTime: null, scheduleKind: 'all_day', priority: lastTaskPriority.value, repeatRule: '{"kind":"none"}', occurrenceOverrides: '{}', reminderOffsets: [], parentTaskId: null, failureReason: null, notes: '' })
   Object.assign(repeatDraft, parseRepeatRule(taskDraft.repeatRule))
@@ -994,6 +1028,8 @@ async function applyTaskStatusFromModal(nextStatus: Task['status'], completeChil
       childDrafts.value = childDrafts.value.map(child => ({ ...child, status: 'todo', failureReason: null, completedAt: null, updatedAt }))
     }
     taskDraftStatus.value = nextStatus
+    if (nextStatus === 'done') { taskProgress.value = 100; persistedProgress.value = 100 }
+    else if (nextStatus === 'todo' && previousStatus === 'done') { taskProgress.value = 0; persistedProgress.value = 0 }
     if (nextStatus !== 'failed') taskDraft.failureReason = null
     await refreshData()
     void reminderScheduler?.sync()
@@ -1048,6 +1084,10 @@ async function persistTaskDraft(rememberPriority = true, showValidation = true) 
     taskAutoSaveSuspended.value = false
     taskDraftDirty.value = hasUnsavedChildren
     await refreshData()
+    if (!editingOccurrence.value && taskDraft.id) {
+      const latest = tasks.value.find(item => item.id === taskDraft.id)
+      if (latest) { taskProgress.value = latest.progress; persistedProgress.value = latest.progress }
+    }
     void reminderScheduler?.sync()
     return true
   } catch (error) {
@@ -1251,9 +1291,15 @@ function tasksForDate(date: string) {
   })
 }
 function compareTaskStatus(left: Task, right: Task) { return Number(left.status !== 'todo') - Number(right.status !== 'todo') }
+function taskDisplayState(item: Task): TaskDisplayState {
+  if (item.status === 'done' || item.status === 'failed') return item.status
+  return taskProgressPercent(item) > 0 ? 'doing' : 'todo'
+}
+function taskProgressPercent(item: Task) { return Math.min(100, Math.max(0, Math.round(Number(item.progress) || 0))) }
 function scheduleTaskDescription(item: Task) {
   const priority = taskPriorityOptions.get(item.priority)?.label || '未设置优先级'
-  const status = item.status === 'done' ? '已完成' : item.status === 'failed' ? '已失败' : '待完成'
+  const state = taskDisplayState(item)
+  const status = state === 'done' ? '已完成' : state === 'failed' ? '已失败' : state === 'doing' ? `进行中，进度 ${taskProgressPercent(item)}%` : '待完成'
   const time = item.plannedTime
     ? item.scheduleKind === 'range' && item.plannedEndTime ? `${item.plannedTime} 至 ${item.plannedEndTime}` : item.plannedTime
     : item.scheduleKind === 'all_day' ? '全天' : '未设置时间'
@@ -1311,7 +1357,10 @@ async function saveOccurrence(source: Task, date: string, input: TaskInput, stat
 async function saveOccurrenceStatus(source: Task, date: string, status: Task['status'], failureReason: string | null, childDoneIds?: string[]) {
   const latest = tasks.value.find(task => task.id === source.id) ?? source
   const overrides = parseOverrides(latest)
+  const previousStatus = overrides[date]?.status
   const next = { ...overrides[date], status, failureReason: status === 'failed' ? failureReason?.trim() || null : null }
+  if (status === 'done') next.progress = 100
+  else if (status === 'todo' && previousStatus === 'done') next.progress = 0
   if (childDoneIds !== undefined) {
     if (childDoneIds.length) next.childDoneIds = childDoneIds
     else delete next.childDoneIds
@@ -1321,11 +1370,49 @@ async function saveOccurrenceStatus(source: Task, date: string, status: Task['st
   if (editingOccurrence.value?.source.id === source.id) editingOccurrence.value = { ...editingOccurrence.value, source: saved }
   return saved
 }
+async function saveOccurrenceProgress(source: Task, date: string, progress: number) {
+  const latest = tasks.value.find(task => task.id === source.id) ?? source
+  const overrides = parseOverrides(latest)
+  overrides[date] = { ...overrides[date], progress }
+  const saved = await saveTask({ ...latest, occurrenceOverrides: JSON.stringify(overrides) })
+  if (editingOccurrence.value?.source.id === source.id) editingOccurrence.value = { ...editingOccurrence.value, source: saved }
+  return saved
+}
+function previewProgress(event: Event) {
+  const value = Number((event.target as HTMLInputElement).value)
+  if (Number.isFinite(value) && !progressInputLocked.value) taskProgress.value = Math.min(100, Math.max(0, Math.round(value)))
+}
+async function commitProgressInput(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (progressInputLocked.value) { input.value = String(displayedProgress.value); return }
+  if (!input.value.trim()) { input.value = String(displayedProgress.value); return }
+  const raw = Number(input.value)
+  const value = Number.isFinite(raw) ? Math.min(100, Math.max(0, Math.round(raw))) : displayedProgress.value
+  input.value = String(value)
+  if (value >= 100) {
+    if (!await applyTaskStatusFromModal('done')) input.value = String(displayedProgress.value)
+    return
+  }
+  progressSaving.value = true
+  try {
+    if (editingOccurrence.value) await saveOccurrenceProgress(editingOccurrence.value.source, editingOccurrence.value.date, value)
+    else if (taskDraft.id) await setTaskProgress(taskDraft.id, value)
+    taskProgress.value = value
+    persistedProgress.value = value
+    await refreshData()
+  } catch (error) {
+    taskProgress.value = persistedProgress.value
+    input.value = String(displayedProgress.value)
+    showNotice(messageOf(error), 'error')
+  } finally {
+    progressSaving.value = false
+  }
+}
 function chooseRepeat(kind: RepeatRule['kind']) { repeatDraft.kind = kind; if (!repeatDraft.endMode) repeatDraft.endMode = 'never' }
 function applyRepeat() { taskDraft.repeatRule = JSON.stringify(repeatDraft); repeatOpen.value = false; void flushTaskDraftSave() }
 function addChildDraft(afterId?: string) {
   const now = Date.now()
-  const child = { id: crypto.randomUUID(), title: '', categoryId: null, categoryName: null, categoryColor: null, categoryIcon: null, plannedDate: null, plannedTime: null, plannedEndTime: null, scheduleKind: 'all_day' as const, priority: 'not_urgent_not_important' as const, repeatRule: '{"kind":"none"}', occurrenceOverrides: '{}', reminderOffsets: [], sortOrder: childDrafts.value.length, parentTaskId: editingOccurrence.value?.source.id || taskDraft.id || null, status: 'todo' as const, failureReason: null, notes: '', createdAt: now, completedAt: null, updatedAt: now }
+  const child = { id: crypto.randomUUID(), title: '', categoryId: null, categoryName: null, categoryColor: null, categoryIcon: null, plannedDate: null, plannedTime: null, plannedEndTime: null, scheduleKind: 'all_day' as const, priority: 'not_urgent_not_important' as const, repeatRule: '{"kind":"none"}', occurrenceOverrides: '{}', reminderOffsets: [], sortOrder: childDrafts.value.length, parentTaskId: editingOccurrence.value?.source.id || taskDraft.id || null, status: 'todo' as const, progress: 0, failureReason: null, notes: '', createdAt: now, completedAt: null, updatedAt: now }
   const index = afterId ? childDrafts.value.findIndex(item => item.id === afterId) : -1
   const insertionIndex = index >= 0 ? index + 1 : childDrafts.value.length
   childDrafts.value.splice(insertionIndex, 0, child)
@@ -1457,8 +1544,15 @@ async function toggleChildDraftStatus(subtask: Task) {
   void flushTaskDraftSave()
 }
 function syncTaskDraftStatusWithChildren() {
-  if (editingOccurrence.value || taskDraftStatus.value === 'failed' || repeatDraft.kind !== 'none' || !effectiveChildDrafts.value.length) return
-  taskDraftStatus.value = effectiveChildDrafts.value.every(item => item.status === 'done') ? 'done' : 'todo'
+  if (taskDraftStatus.value === 'failed' || !effectiveChildDrafts.value.length) return
+  const allDone = effectiveChildDrafts.value.every(item => item.status === 'done')
+  if (editingOccurrence.value) {
+    if (allDone) taskDraftStatus.value = 'done'
+    else if (taskDraftStatus.value === 'done') taskDraftStatus.value = 'todo'
+    return
+  }
+  if (repeatDraft.kind !== 'none') return
+  taskDraftStatus.value = allDone ? 'done' : 'todo'
 }
 function removeChildDraft(id: string) {
   if (persistedChildIds.value.has(id)) deletedChildIds.value = [...deletedChildIds.value, id]

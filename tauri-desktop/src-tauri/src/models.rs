@@ -139,6 +139,7 @@ pub struct Task {
     pub sort_order: i64,
     pub parent_task_id: Option<String>,
     pub status: String,
+    pub progress: i64,
     pub failure_reason: Option<String>,
     pub notes: String,
     pub created_at: i64,

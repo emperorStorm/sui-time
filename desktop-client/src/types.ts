@@ -105,6 +105,7 @@ export interface Task {
   sortOrder: number
   parentTaskId: string | null
   status: TaskStatus
+  progress: number
   failureReason: string | null
   notes: string
   createdAt: number
