@@ -36,7 +36,7 @@
               <div v-if="status.initializing && cancelConfirmed" class="sync-unbind" role="group" aria-label="确认取消首次上传"><p>取消仅移除云端未发布的暂存数据，本机数据保留；若云端已经完成，请继续首次上传。</p><div class="sync-actions"><button class="quiet-button" type="button" @click="cancelConfirmed = false">返回</button><button class="quiet-button danger-text" type="button" @click="perform(cancelSyncInitialization)">确认取消首次上传</button></div></div>
             </fieldset>
           </form>
-          <div v-if="status.bound" class="sync-actions"><button class="primary-button" type="button" :disabled="busy || status.needsReauth" @click="perform(nowSync)"><RefreshCw :size="17" :class="{ spinning: status.syncing }" />{{ status.syncing ? '正在同步…' : '立即同步' }}</button><button class="quiet-button danger-text" type="button" :disabled="busy" @click="unbindConfirmed = true">解除绑定</button></div>
+          <div v-if="status.bound" class="sync-actions"><button class="primary-button" type="button" :disabled="busy" @click="perform(nowSync)"><RefreshCw :size="17" :class="{ spinning: status.syncing }" />{{ status.syncing ? '正在同步…' : '立即同步' }}</button><button class="quiet-button danger-text" type="button" :disabled="busy" @click="unbindConfirmed = true">解除绑定</button></div>
           <div v-if="unbindConfirmed" class="sync-unbind" role="group" aria-label="确认解除绑定"><p>解除绑定将停止本机同步，本机数据继续保留。</p><div class="sync-actions"><button class="quiet-button" type="button" :disabled="busy" @click="unbindConfirmed = false">取消</button><button class="quiet-button danger-text" type="button" :disabled="busy" @click="perform(unbindSync)">确认解除绑定</button></div></div>
           <p v-if="successMessage" class="sync-success" role="status">{{ successMessage }}</p>
         </template>

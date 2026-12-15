@@ -508,7 +508,7 @@ async function loadSyncStatus() {
 
 async function syncOnFocus() {
   const status = syncStatus.value
-  if (!session.value || !status?.configured || !status.bound || status.needsReauth || status.syncing || focusSyncPending || sidebarRefreshing.value || Date.now() - lastFocusSyncAt < 1500) return
+  if (!session.value || !status?.configured || !status.bound || status.syncing || focusSyncPending || sidebarRefreshing.value || Date.now() - lastFocusSyncAt < 1500) return
   focusSyncPending = true
   lastFocusSyncAt = Date.now()
   const ownerId = session.value.id
@@ -905,7 +905,6 @@ async function refreshAndSync() {
     if (version === syncStateVersion) syncStatus.value = status
     if (!status.configured) throw new Error('尚未配置同步服务，已刷新本机数据')
     if (status.initializing) throw new Error('首次上传尚未完成，请到账号与同步中继续')
-    if (status.needsReauth) throw new Error('同步账号登录已失效，请重新登录')
     if (!status.bound) throw new Error('尚未绑定同步账号，已刷新本机数据')
     const result = await nowSync()
     if (appDisposed || session.value?.id !== ownerId) return
