@@ -2,10 +2,8 @@
   <span
     class="pwc"
     :class="{ animated }"
-    :style="{ '--pwc-size': `${size}px`, '--pwc-color': color, '--pwc-clip-top': `${100 - pct}%` }"
-    :role="showLabel ? 'img' : undefined"
-    :aria-label="showLabel ? ariaLabel || `进度 ${pct}%` : undefined"
-    :aria-hidden="showLabel ? undefined : 'true'"
+    :style="{ '--pwc-size': `${size}px`, '--pwc-color': color }"
+    aria-hidden="true"
   >
     <svg class="pwc-svg" :viewBox="`0 0 ${size} ${size}`" :width="size" :height="size" aria-hidden="true">
       <defs>
@@ -25,10 +23,6 @@
       </g>
       <circle class="pwc-ring" :cx="center" :cy="center" :r="radius" />
     </svg>
-    <span v-if="showLabel" class="pwc-label" aria-hidden="true">
-      <span class="pwc-label-layer pwc-label-base">{{ pct }}%</span>
-      <span class="pwc-label-layer pwc-label-water">{{ pct }}%</span>
-    </span>
   </span>
 </template>
 
@@ -39,15 +33,11 @@ const props = withDefaults(defineProps<{
   percent: number
   size?: number
   color?: string
-  showLabel?: boolean
   animated?: boolean
-  ariaLabel?: string
 }>(), {
   size: 64,
   color: 'var(--ui-primary, #3185ed)',
-  showLabel: false,
-  animated: false,
-  ariaLabel: ''
+  animated: false
 })
 
 const pct = computed(() => Math.min(100, Math.max(0, Math.round(Number(props.percent) || 0))))
@@ -70,10 +60,6 @@ const clipId = `pwc-clip-${crypto.randomUUID()}`
 .pwc-wave.back { fill: rgba(255, 255, 255, .14); }
 .pwc.animated .pwc-wave { animation: pwc-wave-drift 3.4s ease-in-out infinite alternate; }
 .pwc.animated .pwc-wave.back { animation-duration: 4.8s; animation-direction: alternate-reverse; }
-.pwc-label { position: absolute; inset: 0; display: grid; font-size: calc(var(--pwc-size) * .27); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; pointer-events: none; }
-.pwc-label-layer { grid-area: 1 / 1; display: grid; place-items: center; }
-.pwc-label-base { color: #2b425c; }
-.pwc-label-water { color: #fff; clip-path: inset(var(--pwc-clip-top) 0 0 0); text-shadow: 0 1px 2px rgba(15, 50, 88, .25); }
 @keyframes pwc-wave-drift {
   from { transform: translateX(calc(var(--pwc-size) * -.07)); }
   to { transform: translateX(calc(var(--pwc-size) * .07)); }
