@@ -421,6 +421,8 @@ body, .app-shell, .workspace, .loading-screen { background: var(--ui-canvas); }
 .subtask-remove:hover { opacity: 1; }
 .add-subtask { height: 38px; margin-top: 6px; color: var(--ui-primary); font-weight: 600; }
 .progress-section { padding: 16px 0 12px; border-bottom: 1px solid #e6ebf0; }
+.progress-layout { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 14px; }
+.progress-controls { min-width: 0; }
 .progress-head { display: flex; align-items: center; gap: 10px; }
 .progress-head .section-label { margin: 0; flex: 1; }
 .progress-state { padding: 2px 8px; border-radius: 999px; background: #eef3f9; color: #6d7c8c; font-size: 11px; font-weight: 600; }
@@ -597,8 +599,8 @@ body, .app-shell, .workspace, .loading-screen { background: var(--ui-canvas); }
 .task-progress { position: absolute; right: 6px; bottom: 3px; left: 6px; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, .30); overflow: hidden; }
 .task-progress > span { display: block; height: 100%; border-radius: inherit; background: #fff; transition: width .18s ease; }
 .month-item .task-progress, .month-overflow-item .task-progress { right: 5px; bottom: 2px; left: 5px; }
-.task-check.modal-check.doing { position: relative; border-color: transparent; background: conic-gradient(#3185ed calc(var(--modal-progress, 0) * 1%), #dbe7f5 0); }
-.task-check.modal-check.doing::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: #fff; }
+.task-check.modal-check.doing { padding: 0; border-color: transparent; background: transparent; }
+.task-check.modal-check.doing:hover:not(:disabled), .task-check.modal-check.doing:focus-visible { background: transparent; box-shadow: 0 0 0 3px rgba(49, 133, 237, .16); }
 .month-item.calendar-anniversary, .month-overflow-item.calendar-anniversary { background: #eaf2fc; color: #6686a8; border-left: 2px solid #acc4df; }
 .month-item.calendar-anniversary.kind-birthday, .month-overflow-item.calendar-anniversary.kind-birthday { background: #fff0e6; color: #a97959; border-left-color: #e9c2a6; }
 .month-item.calendar-anniversary.kind-anniversary, .month-overflow-item.calendar-anniversary.kind-anniversary { background: #faedf2; color: #a27286; border-left-color: #dcb9c9; }
@@ -1214,6 +1216,10 @@ textarea {
   .app-shell .sidebar { width: 100%; transition: none; }
   .app-shell .workspace { left: 0; transition: none; }
   .sidebar-toggle { display: none; }
+}
+
+@media (max-width: 520px) {
+  .progress-layout { gap: 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
