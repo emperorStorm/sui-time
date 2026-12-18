@@ -1411,28 +1411,29 @@ fn write_occurrence_child_status(
         )
         .map_err(|error| error.to_string())?;
     let done_count = done_ids.len() as i64;
-    let progress = if child_total == 0 {
-        0
-    } else if done_count >= child_total {
-        100
-    } else {
-        ((done_count as f64 / child_total as f64) * 100.0)
-            .round()
-            .min(99.0) as i64
-    };
     let entry = entry.as_object_mut().unwrap();
     entry.insert("childDoneIds".to_string(), serde_json::json!(done_ids));
-    entry.insert("progress".to_string(), serde_json::json!(progress));
-    if entry.get("status").and_then(serde_json::Value::as_str) != Some("failed") {
-        entry.insert(
-            "status".to_string(),
-            serde_json::json!(if child_total > 0 && done_count >= child_total {
-                "done"
-            } else {
-                "todo"
-            }),
-        );
-        entry.insert("failureReason".to_string(), serde_json::Value::Null);
+    // 无子事项时只维护 childDoneIds，不覆盖用户手动设置的本次状态与进度。
+    if child_total > 0 {
+        let progress = if done_count >= child_total {
+            100
+        } else {
+            ((done_count as f64 / child_total as f64) * 100.0)
+                .round()
+                .min(99.0) as i64
+        };
+        entry.insert("progress".to_string(), serde_json::json!(progress));
+        if entry.get("status").and_then(serde_json::Value::as_str) != Some("failed") {
+            entry.insert(
+                "status".to_string(),
+                serde_json::json!(if done_count >= child_total {
+                    "done"
+                } else {
+                    "todo"
+                }),
+            );
+            entry.insert("failureReason".to_string(), serde_json::Value::Null);
+        }
     }
     let merged = normalize_occurrence_overrides(&serde_json::Value::Object(overrides).to_string())?;
     write_tasks(
@@ -3850,6 +3851,62 @@ mod tests {
         assert_eq!(migrated.status, "todo");
         assert!(migrated.completed_at.is_none());
         assert_eq!(overrides["2026-08-07"]["status"], "done");
+    }
+
+    #[test]
+    fn empty_occurrence_child_sync_keeps_parent_status_and_progress() {
+        let conn = memory_db();
+        let owner = create_initial_account(&conn, &account("无子项完成用户")).unwrap();
+        let mut done_input = task_input(
+            "每周值班",
+            Some("2026-12-11"),
+            None,
+            r#"{"kind":"weekly"}"#,
+            None,
+        );
+        done_input.occurrence_overrides =
+            r#"{"2026-12-11":{"status":"done","progress":100}}"#.to_string();
+        let done_parent = save_task(&conn, &owner.id, done_input).unwrap();
+        let mut doing_input = task_input(
+            "每周巡检",
+            Some("2026-12-11"),
+            None,
+            r#"{"kind":"weekly"}"#,
+            None,
+        );
+        doing_input.occurrence_overrides = r#"{"2026-12-11":{"progress":60}}"#.to_string();
+        let doing_parent = save_task(&conn, &owner.id, doing_input).unwrap();
+        for parent in [&done_parent, &doing_parent] {
+            sync_task_children(
+                &conn,
+                &owner.id,
+                TaskChildrenInput {
+                    parent_task_id: parent.id.clone(),
+                    children: vec![],
+                    deleted_ids: vec![],
+                    occurrence_date: Some("2026-12-11".to_string()),
+                },
+            )
+            .unwrap();
+        }
+        let done_overrides: serde_json::Value = serde_json::from_str(
+            &get_task(&conn, &owner.id, &done_parent.id)
+                .unwrap()
+                .unwrap()
+                .occurrence_overrides,
+        )
+        .unwrap();
+        assert_eq!(done_overrides["2026-12-11"]["status"], "done");
+        assert_eq!(done_overrides["2026-12-11"]["progress"], 100);
+        let doing_overrides: serde_json::Value = serde_json::from_str(
+            &get_task(&conn, &owner.id, &doing_parent.id)
+                .unwrap()
+                .unwrap()
+                .occurrence_overrides,
+        )
+        .unwrap();
+        assert_eq!(doing_overrides["2026-12-11"]["progress"], 60);
+        assert!(doing_overrides["2026-12-11"].get("status").is_none());
     }
 
     #[test]

@@ -605,14 +605,16 @@ export async function syncTaskChildren(input: TaskChildrenInput): Promise<Task[]
     }
     const doneIds = [...new Set(input.children.filter(child => child.status === 'done' && child.id && !deletedIds.has(child.id)).map(child => child.id as string))]
     const occurrenceChildren = nextTasks.filter(item => item.parentTaskId === input.parentTaskId)
-    const progress = occurrenceChildren.length
-      ? doneIds.length >= occurrenceChildren.length ? 100 : Math.min(99, Math.round(doneIds.length / occurrenceChildren.length * 100))
-      : 0
     const previousEntry = overrides[occurrenceDate]
-    const entryStatus = previousEntry?.status === 'failed'
-      ? 'failed'
-      : occurrenceChildren.length && doneIds.length >= occurrenceChildren.length ? 'done' : 'todo'
-    overrides[occurrenceDate] = { ...previousEntry, childDoneIds: doneIds, progress, status: entryStatus, failureReason: entryStatus === 'failed' ? previousEntry?.failureReason ?? null : null }
+    if (occurrenceChildren.length === 0) {
+      overrides[occurrenceDate] = { ...previousEntry, childDoneIds: doneIds }
+    } else {
+      const progress = doneIds.length >= occurrenceChildren.length ? 100 : Math.min(99, Math.round(doneIds.length / occurrenceChildren.length * 100))
+      const entryStatus = previousEntry?.status === 'failed'
+        ? 'failed'
+        : doneIds.length >= occurrenceChildren.length ? 'done' : 'todo'
+      overrides[occurrenceDate] = { ...previousEntry, childDoneIds: doneIds, progress, status: entryStatus, failureReason: entryStatus === 'failed' ? previousEntry?.failureReason ?? null : null }
+    }
     nextTasks = nextTasks.map(item => item.id === parent.id ? { ...item, occurrenceOverrides: JSON.stringify(overrides), updatedAt: now } : item)
   } else {
     const nextChildren = nextTasks.filter(item => item.parentTaskId === input.parentTaskId)
